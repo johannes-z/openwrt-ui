@@ -14,9 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Canary, as in development: bun's built-in fmt and lint are not confirmed in a stable release yet.
       - name: Install Bun
         run: |
-          curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.6"
+          curl -fsSL https://bun.sh/install | bash -s "canary"
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
 
       - run: bun install --frozen-lockfile
