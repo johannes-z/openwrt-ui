@@ -168,9 +168,14 @@ export async function apply(rollback: boolean, timeout = 30): Promise<ApplyResul
 }
 
 async function settle(): Promise<ApplyResult> {
+  await resync();
+  return { ok: true };
+}
+
+// Drops every cached config and reloads the staged changes, e.g. after a new session lost the old one's changes.
+export async function resync() {
   cache.clear();
   await refreshChanges();
-  return { ok: true };
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

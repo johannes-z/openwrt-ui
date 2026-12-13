@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { errorText } from '../lib/rpc';
+import { errorText, SessionExpiredError } from '../lib/rpc';
 
 interface Toast {
   id: number;
@@ -26,7 +26,10 @@ function push(kind: Toast['kind'], text: string) {
 
 export const notify = {
   ok: (text: string) => push('ok', text),
-  error: (e: unknown) => push('error', errorText(e)),
+  // An ended session is reported once by the log-in-again dialog, not by every action it interrupted.
+  error: (e: unknown) => {
+    if (!(e instanceof SessionExpiredError)) push('error', errorText(e));
+  },
 };
 
 // Wraps an async UI action so failures always surface to the user.

@@ -13,8 +13,9 @@ export interface Ctx {
 type Handler = (args: Args, ctx: Ctx & { sid: string }) => unknown;
 
 const NULL_SID = '00000000000000000000000000000000';
+// rpcd's default when session.login is called without a timeout.
 const SESSION_TIMEOUT = 300;
-const sessions = new Map<string, { seen: number; canWrite: boolean }>();
+const sessions = new Map<string, { seen: number; timeout: number; canWrite: boolean }>();
 
 // Stand-in for the router's crypt() hash from `uhttpd -m`; only the mock ever checks it.
 export const mockHash = (password: string) =>
@@ -186,17 +187,20 @@ const handlers: Record<string, Handler> = {
     if (!login || !ok) throw new UbusError(6);
     const write = [login.options.write ?? []].flat();
     const sid = randomBytes(16).toString('hex');
-    sessions.set(sid, { seen: Date.now(), canWrite: write.includes('*') || write.includes('openwrt-ui') });
+    const timeout = typeof a.timeout === 'number' && a.timeout > 0 ? a.timeout : SESSION_TIMEOUT;
+    sessions.set(sid, { seen: Date.now(), timeout, canWrite: write.includes('*') || write.includes('openwrt-ui') });
     rt.log('authpriv.info', 'rpcd', `login for ${str(a.username)} succeeded`);
     return {
       ubus_rpc_session: sid,
-      timeout: SESSION_TIMEOUT,
-      expires: SESSION_TIMEOUT,
+      timeout,
+      expires: timeout,
       acls: {},
       data: { username: str(a.username) },
     };
   },
-  'session.destroy': () => undefined,
+  'session.destroy': (_, { sid }) => {
+    sessions.delete(sid);
+  },
 
   'uci.configs': (_, { uci }) => ({ configs: uci.configs() }),
   'uci.get': (a, { uci }) =>
@@ -321,7 +325,7 @@ export async function dispatch(sid: string, object: string, method: string, args
   const isLogin = object === 'session' && method === 'login';
   if (!isLogin) {
     const s = sessions.get(sid);
-    if (sid === NULL_SID || s === undefined || Date.now() - s.seen > SESSION_TIMEOUT * 1000) {
+    if (sid === NULL_SID || s === undefined || Date.now() - s.seen > s.timeout * 1000) {
       sessions.delete(sid);
       return { error: { code: -32002, message: 'Access denied' } };
     }

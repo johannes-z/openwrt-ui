@@ -1142,6 +1142,13 @@ tr.drop-after td {
   border-radius: 10px;
   box-shadow: 0 8px 24px #0004;
 }
+.session-bar {
+  z-index: 40;
+  border-color: var(--warn);
+}
+.shell:has(.apply-bar) ~ .session-bar {
+  bottom: 84px;
+}
 .shell:has(.apply-bar) .main {
   padding-bottom: 88px;
 }

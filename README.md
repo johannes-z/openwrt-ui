@@ -54,6 +54,8 @@ A small, fast web interface for OpenWrt routers. It is a static single-page app 
 
 **Changes work like LuCI's, with less friction.** Every edit is staged on the router, not applied. While changes are pending, a bar at the bottom of every page offers **Apply now**, **Revert** and **Review**. Review shows the pending changes as a runnable `uci` script you can also copy. Applying uses LuCI's rollback protection: if the router becomes unreachable, for example after an IP change, it rolls back automatically after 30 seconds.
 
+**Sessions end after an hour without activity**, as in LuCI. A minute before, a bar counts down and offers **Stay logged in**, and warns if unsaved changes would be lost. If the session ends anyway, a dialog asks for the password again on top of the current page, so open forms and dialogs stay as they were.
+
 | Clients & leases                         | Firewall zones                             | Metrics                                  |
 | ---------------------------------------- | ------------------------------------------ | ---------------------------------------- |
 | ![Clients](docs/screenshots/clients.jpg) | ![Firewall](docs/screenshots/firewall.jpg) | ![Metrics](docs/screenshots/metrics.jpg) |

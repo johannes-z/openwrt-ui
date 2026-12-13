@@ -54,18 +54,36 @@ interface RpcResponse {
   error?: { code: number; message: string };
 }
 
+// LuCI's session lifetime; rpcd's own default of 300 s ends sessions while someone is still filling in a form.
+const SESSION_TIMEOUT = 3600;
+
 let sid: string | undefined;
 let queue: Pending[] = [];
 let onExpired: () => void = () => {};
+// rpcd restarts a session's idle timer on every call made with it, so the last answered call marks activity.
+let lastActive = Date.now();
 
 export const session = {
   get id() {
     return (sid ??= sessionStorage.getItem('sid') ?? NULL_SID);
   },
-  set(id: string) {
+  get username() {
+    return sessionStorage.getItem('user') ?? '';
+  },
+  // When rpcd drops the session unless another call is made before.
+  get expiresAt() {
+    return lastActive + Number(sessionStorage.getItem('timeout') ?? SESSION_TIMEOUT) * 1000;
+  },
+  start(id: string, username: string, timeout: number) {
     sid = id;
-    if (id === NULL_SID) sessionStorage.removeItem('sid');
-    else sessionStorage.setItem('sid', id);
+    lastActive = Date.now();
+    sessionStorage.setItem('sid', id);
+    sessionStorage.setItem('user', username);
+    sessionStorage.setItem('timeout', String(timeout));
+  },
+  clear() {
+    sid = NULL_SID;
+    sessionStorage.removeItem('sid');
   },
   onExpired(fn: () => void) {
     onExpired = fn;
@@ -83,11 +101,12 @@ export function call<T = Record<string, unknown>>(object: string, method: string
 async function flush() {
   const batch = queue;
   queue = [];
+  const used = session.id;
   const body = batch.map((c, id) => ({
     jsonrpc: '2.0',
     id,
     method: 'call',
-    params: [session.id, c.object, c.method, c.params],
+    params: [used, c.object, c.method, c.params],
   }));
   let replies: RpcResponse[];
   try {
@@ -114,7 +133,7 @@ async function flush() {
     if (!c) continue;
     const target = `${c.object}.${c.method}`;
     if (r.error) {
-      if (r.error.code === JSONRPC_ACCESS_DENIED && session.id !== NULL_SID) {
+      if (r.error.code === JSONRPC_ACCESS_DENIED && used !== NULL_SID) {
         expired = true;
         c.reject(new SessionExpiredError());
       } else c.reject(new RpcError(r.error.code, r.error.message, target));
@@ -124,21 +143,33 @@ async function flush() {
     if (code === 0) c.resolve(data ?? {});
     else c.reject(new RpcError(code, UBUS_STATUS[code] ?? `Status ${code}`, target));
   }
+  // Replies for a session replaced in the meantime (e.g. by logging in again) say nothing about the current one.
+  if (used !== session.id) return;
   if (expired) onExpired();
+  else lastActive = Date.now();
 }
 
 export async function login(username: string, password: string) {
-  session.set(NULL_SID);
-  const r = await call<{ ubus_rpc_session: string }>('session', 'login', { username, password });
-  session.set(r.ubus_rpc_session);
+  session.clear();
+  const r = await call<{ ubus_rpc_session: string; timeout: number }>('session', 'login', {
+    username,
+    password,
+    timeout: SESSION_TIMEOUT,
+  });
+  session.start(r.ubus_rpc_session, username, r.timeout);
 }
 
 export async function logout() {
   try {
     await call('session', 'destroy', {});
   } finally {
-    session.set(NULL_SID);
+    session.clear();
   }
+}
+
+// Any call restarts rpcd's idle timer; session.access is the cheapest one every login may make.
+export function keepAlive() {
+  return call('session', 'access', { scope: 'ubus', object: 'session', function: 'access' });
 }
 
 export interface ExecResult {

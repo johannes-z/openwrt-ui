@@ -10,13 +10,22 @@ import { ApplyBar } from './ApplyBar';
 import { ChangesDialog } from './ChangesDialog';
 import { Login } from './Login';
 import { nav, routes } from './routes';
+import { SessionGuard } from './SessionGuard';
 
 export function App() {
-  const [authed, setAuthed] = useState(session.id !== NULL_SID);
-  useEffect(() => session.onExpired(() => setAuthed(false)), []);
+  const [auth, setAuth] = useState<'in' | 'expired' | 'out'>(session.id !== NULL_SID ? 'in' : 'out');
+  // The page stays mounted when the session ends, so open forms survive logging in again.
+  useEffect(() => session.onExpired(() => setAuth((a) => (a === 'in' ? 'expired' : a))), []);
+  const loggedOut = () => {
+    session.clear();
+    setAuth('out');
+  };
   return (
     <>
-      {authed ? <Shell onLogout={() => setAuthed(false)} /> : <Login onLogin={() => setAuthed(true)} />}
+      {auth === 'out' ? <Login onLogin={() => setAuth('in')} /> : <Shell onLogout={loggedOut} />}
+      {auth !== 'out' && (
+        <SessionGuard expired={auth === 'expired'} onRenewed={() => setAuth('in')} onLogout={loggedOut} />
+      )}
       <Toasts />
     </>
   );
