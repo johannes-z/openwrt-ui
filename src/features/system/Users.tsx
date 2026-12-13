@@ -3,7 +3,19 @@ import { useConfigs } from '../../lib/hooks';
 import { call } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
 import { opt, type Section } from '../../lib/uci';
-import { AsyncButton, Badge, Button, Card, ErrorBox, Loading, Modal, Select, Table, Text } from '../../ui/kit';
+import {
+  AsyncButton,
+  Badge,
+  Button,
+  Card,
+  ErrorBox,
+  Loading,
+  Modal,
+  SaveFooter,
+  Select,
+  Table,
+  Text,
+} from '../../ui/kit';
 import { attempt } from '../../ui/toast';
 import { isLastAdmin, isValidUsername, type Role, ROLES, roleOf, usesSystemPassword } from './logins';
 
@@ -140,21 +152,13 @@ function UserEditor(props: { login?: Section; logins: Section[]; onClose: () => 
     const password = await hashPassword(a);
     if (props.login) await uci.set('rpcd', props.login['.name'], { password });
     else await uci.add('rpcd', 'login', { username, password, read: ROLES[role].read, write: ROLES[role].write });
-    props.onClose();
   };
 
   return (
     <Modal
       title={isNew ? 'Add user' : `Password for ${username}`}
       onClose={props.onClose}
-      footer={
-        <>
-          <Button onClick={props.onClose}>Cancel</Button>
-          <AsyncButton kind="primary" disabled={invalid} onClick={() => attempt(save, 'Changes staged')}>
-            Save
-          </AsyncButton>
-        </>
-      }
+      footer={<SaveFooter onClose={props.onClose} invalid={invalid} save={save} />}
     >
       {isNew && (
         <>

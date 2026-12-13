@@ -4,8 +4,7 @@ import { intToIp4, isIp4, isIp6, maskToPrefix, parseCidr4, prefixToMask, subnet 
 import * as uci from '../../lib/uci';
 import { list, opt, options, type Section } from '../../lib/uci';
 import { assignZone, zoneOf, zones } from '../../lib/zones';
-import { AsyncButton, Button, Check, ErrorBox, ListInput, Modal, Select, Tabs, Text } from '../../ui/kit';
-import { attempt } from '../../ui/toast';
+import { Check, ErrorBox, ListInput, Modal, SaveFooter, Select, Tabs, Text } from '../../ui/kit';
 import { dhcpOf, isValidIfaceName, PROTOS } from './model';
 
 const PROTO_KEYS: Record<string, string[]> = {
@@ -92,7 +91,6 @@ export function InterfaceEditor(props: {
       if (dhcpSec) await uci.saveDiff('dhcp', dhcpSec['.name'], options(dhcpSec), dhcpAfter);
       else await uci.add('dhcp', 'dhcp', dhcpAfter, id);
     }
-    props.onClose();
   };
 
   return (
@@ -100,14 +98,7 @@ export function InterfaceEditor(props: {
       title={isNew ? 'Add interface' : `Interface ${s?.['.name'] ?? ''}`}
       wide
       onClose={props.onClose}
-      footer={
-        <>
-          <Button onClick={props.onClose}>Cancel</Button>
-          <AsyncButton kind="primary" disabled={invalid} onClick={() => attempt(save, 'Changes staged')}>
-            Save
-          </AsyncButton>
-        </>
-      }
+      footer={<SaveFooter onClose={props.onClose} invalid={invalid} save={save} />}
     >
       <Tabs
         value={tab}

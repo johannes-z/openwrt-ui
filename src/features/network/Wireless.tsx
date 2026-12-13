@@ -17,6 +17,7 @@ import {
   Loading,
   Modal,
   Page,
+  SaveFooter,
   Select,
   Switch,
   Table,
@@ -322,20 +323,10 @@ function RadioEditor(props: { s: Section; onClose: () => void }) {
       title={`Radio ${props.s['.name']}`}
       onClose={props.onClose}
       footer={
-        <>
-          <Button onClick={props.onClose}>Cancel</Button>
-          <AsyncButton
-            kind="primary"
-            onClick={() =>
-              attempt(async () => {
-                await uci.saveDiff('wireless', props.s['.name'], options(props.s), d.draft);
-                props.onClose();
-              }, 'Changes staged')
-            }
-          >
-            Save
-          </AsyncButton>
-        </>
+        <SaveFooter
+          onClose={props.onClose}
+          save={() => uci.saveDiff('wireless', props.s['.name'], options(props.s), d.draft)}
+        />
       }
     >
       <Select
@@ -405,20 +396,12 @@ function IfaceEditor(props: { s?: Section; radio: string; networks: string[]; on
     const after = { ...d.draft, key: needsKey ? d.str('key') : '' };
     const sec = props.s?.['.name'] ?? (await uci.add('wireless', 'wifi-iface', {}));
     await uci.saveDiff('wireless', sec, props.s ? options(props.s) : {}, after);
-    props.onClose();
   };
   return (
     <Modal
       title={props.s ? `Wireless network ${opt(props.s, 'ssid') ?? ''}` : 'Add wireless network'}
       onClose={props.onClose}
-      footer={
-        <>
-          <Button onClick={props.onClose}>Cancel</Button>
-          <AsyncButton kind="primary" disabled={invalid} onClick={() => attempt(save, 'Changes staged')}>
-            Save
-          </AsyncButton>
-        </>
-      }
+      footer={<SaveFooter onClose={props.onClose} invalid={invalid} save={save} />}
     >
       <Text label="SSID" value={d.str('ssid')} onInput={(v) => d.set('ssid', v)} error={errors.ssid} />
       <Select

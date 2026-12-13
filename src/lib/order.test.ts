@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { sortedZones, sortInterfaces } from './order';
+import { sortedInterfaces, sortedZones, sortInterfaces } from './order';
 import type { Section } from './uci';
 
 const sec = (type: string, name: string, opts: Record<string, string | string[]>): Section => ({
@@ -28,6 +28,23 @@ const firewall = [
 test('sorts internal interfaces by subnet, then unaddressed ones, then uplinks', () => {
   const names = sortInterfaces(network, (s) => s['.name'], network, firewall).map((s) => s['.name']);
   expect(names).toEqual(['infra', 'lan', 'iot', 'guest', 'vpn', 'wan', 'wan6']);
+});
+
+test('lists configured interfaces in display order without loopback or other section types', () => {
+  const withExtras = [
+    ...network,
+    sec('interface', 'loopback', { proto: 'static', ipaddr: '127.0.0.1' }),
+    sec('device', 'br_lan', { name: 'br-lan' }),
+  ];
+  expect(sortedInterfaces(withExtras, firewall).map((s) => s['.name'])).toEqual([
+    'infra',
+    'lan',
+    'iot',
+    'guest',
+    'vpn',
+    'wan',
+    'wan6',
+  ]);
 });
 
 test('compares addresses numerically, not as text', () => {

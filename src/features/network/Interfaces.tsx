@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import * as dev from '../../lib/device';
 import { bytes, duration } from '../../lib/format';
 import { useConfigs, useData } from '../../lib/hooks';
-import { sortInterfaces } from '../../lib/order';
+import { sortedInterfaces } from '../../lib/order';
 import { call } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
 import { opt, type Section } from '../../lib/uci';
@@ -26,14 +26,7 @@ export function Interfaces() {
   const [editing, setEditing] = useState<Section | 'new'>();
 
   const c = cfg.data;
-  const ifaces = c
-    ? sortInterfaces(
-        c.network.filter((s) => s['.type'] === 'interface' && s['.name'] !== 'loopback'),
-        (s) => s['.name'],
-        c.network,
-        c.firewall,
-      )
-    : [];
+  const ifaces = c ? sortedInterfaces(c.network, c.firewall) : [];
   const deviceNames = [
     ...new Set([
       ...Object.keys(live.data?.devices ?? {}).filter((n) => n !== 'lo'),

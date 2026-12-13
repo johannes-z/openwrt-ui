@@ -17,6 +17,7 @@ import {
   Loading,
   Modal,
   Page,
+  SaveFooter,
   Search,
   Segmented,
   Select,
@@ -176,26 +177,6 @@ export function PortForwards() {
     </Page>
   );
 }
-function Footer(props: { onClose: () => void; invalid: boolean; save: () => Promise<void> }) {
-  return (
-    <>
-      <Button onClick={props.onClose}>Cancel</Button>
-      <AsyncButton
-        kind="primary"
-        disabled={props.invalid}
-        onClick={() =>
-          attempt(async () => {
-            await props.save();
-            props.onClose();
-          }, 'Changes staged')
-        }
-      >
-        Save
-      </AsyncButton>
-    </>
-  );
-}
-
 const zoneOptions = (zones: string[], extra: [string, string][] = []): [string, string][] => [
   ...extra,
   ...zones.map((z): [string, string] => [z, z]),
@@ -220,7 +201,7 @@ function ForwardEditor(props: { s?: Section; zones: string[]; leases: dev.Lease[
       title={props.s ? 'Edit port forward' : 'Add port forward'}
       onClose={props.onClose}
       footer={
-        <Footer onClose={props.onClose} invalid={invalid} save={() => saveSection('redirect', props.s, d.draft)} />
+        <SaveFooter onClose={props.onClose} invalid={invalid} save={() => saveSection('redirect', props.s, d.draft)} />
       }
     >
       <datalist id="lease-ips">
@@ -433,7 +414,7 @@ function RuleEditor(props: { s?: Section; zones: string[]; onClose: () => void }
       title={props.s ? 'Edit traffic rule' : 'Add traffic rule'}
       wide
       onClose={props.onClose}
-      footer={<Footer onClose={props.onClose} invalid={invalid} save={() => saveSection('rule', props.s, after)} />}
+      footer={<SaveFooter onClose={props.onClose} invalid={invalid} save={() => saveSection('rule', props.s, after)} />}
     >
       <div class="form-top">
         <input
@@ -635,7 +616,9 @@ function NatEditor(props: { s?: Section; zones: string[]; onClose: () => void })
     <Modal
       title={props.s ? 'Edit NAT rule' : 'Add NAT rule'}
       onClose={props.onClose}
-      footer={<Footer onClose={props.onClose} invalid={invalid} save={() => saveSection('nat', props.s, d.draft)} />}
+      footer={
+        <SaveFooter onClose={props.onClose} invalid={invalid} save={() => saveSection('nat', props.s, d.draft)} />
+      }
     >
       <Text label="Name" value={d.str('name')} onInput={(v) => d.set('name', v)} />
       <Select

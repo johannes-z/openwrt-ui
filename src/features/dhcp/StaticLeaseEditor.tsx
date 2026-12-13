@@ -3,8 +3,7 @@ import { useDraft } from '../../lib/draft';
 import { intToIp4, isHostname, isIp4, isMac, normMac } from '../../lib/net';
 import * as uci from '../../lib/uci';
 import { opt, options, type Section } from '../../lib/uci';
-import { AsyncButton, Button, Check, ListInput, Modal, Text } from '../../ui/kit';
-import { attempt } from '../../ui/toast';
+import { Button, Check, ListInput, Modal, SaveFooter, Text } from '../../ui/kit';
 import { type Client, hostMacs, inDynamicRange, type Pool, poolFor, suggestIp } from './model';
 
 export function StaticLeaseEditor(props: {
@@ -74,7 +73,6 @@ export function StaticLeaseEditor(props: {
     const after = { ...d.draft, mac: macs };
     const sec = h?.['.name'] ?? (await uci.add('dhcp', 'host', {}));
     await uci.saveDiff('dhcp', sec, h ? options(h) : {}, after);
-    props.onClose();
   };
 
   const known = props.clients.filter((c) => !macs.includes(c.mac));
@@ -82,14 +80,7 @@ export function StaticLeaseEditor(props: {
     <Modal
       title={h ? `Static lease ${opt(h, 'name') ?? ''}` : 'Add static lease'}
       onClose={props.onClose}
-      footer={
-        <>
-          <Button onClick={props.onClose}>Cancel</Button>
-          <AsyncButton kind="primary" disabled={invalid} onClick={() => attempt(save, 'Static lease staged')}>
-            Save
-          </AsyncButton>
-        </>
-      }
+      footer={<SaveFooter onClose={props.onClose} invalid={invalid} save={save} done="Static lease staged" />}
     >
       <datalist id="known-macs">
         {known.map((c) => (

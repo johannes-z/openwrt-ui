@@ -14,6 +14,7 @@ import {
   Loading,
   Modal,
   Page,
+  SaveFooter,
   Select,
   Table,
   Tabs,
@@ -172,22 +173,14 @@ function RouteEditor(props: { s?: Section; type: 'route' | 'route6'; ifaces: str
       title={props.s ? 'Edit static route' : 'Add static route'}
       onClose={props.onClose}
       footer={
-        <>
-          <Button onClick={props.onClose}>Cancel</Button>
-          <AsyncButton
-            kind="primary"
-            disabled={invalid}
-            onClick={() =>
-              attempt(async () => {
-                const sec = props.s?.['.name'] ?? (await uci.add('network', props.type, {}));
-                await uci.saveDiff('network', sec, props.s ? options(props.s) : {}, d.draft);
-                props.onClose();
-              }, 'Changes staged')
-            }
-          >
-            Save
-          </AsyncButton>
-        </>
+        <SaveFooter
+          onClose={props.onClose}
+          invalid={invalid}
+          save={async () => {
+            const sec = props.s?.['.name'] ?? (await uci.add('network', props.type, {}));
+            await uci.saveDiff('network', sec, props.s ? options(props.s) : {}, d.draft);
+          }}
+        />
       }
     >
       <Select

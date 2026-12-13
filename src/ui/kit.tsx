@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, ComponentChildren } from 'preact';
 import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
-import { notify } from './toast';
+import { attempt, notify } from './toast';
 
 export function Page(props: { title: string; actions?: ComponentChildren; children: ComponentChildren }) {
   return (
@@ -155,6 +155,34 @@ export function Modal(props: {
       <div class="modal-body">{props.children}</div>
       {props.footer && <div class="modal-foot">{props.footer}</div>}
     </dialog>
+  );
+}
+
+// Footer of an editor dialog: optional extra actions, Cancel, and Save, which stages the changes and closes the dialog.
+export function SaveFooter(props: {
+  onClose: () => void;
+  save: () => Promise<unknown>;
+  invalid?: boolean;
+  done?: string;
+  children?: ComponentChildren;
+}) {
+  return (
+    <>
+      {props.children}
+      <Button onClick={props.onClose}>Cancel</Button>
+      <AsyncButton
+        kind="primary"
+        disabled={props.invalid}
+        onClick={() =>
+          attempt(async () => {
+            await props.save();
+            props.onClose();
+          }, props.done ?? 'Changes staged')
+        }
+      >
+        Save
+      </AsyncButton>
+    </>
   );
 }
 
@@ -350,7 +378,7 @@ export function Table<T>(props: {
   empty?: ComponentChildren;
   rowClass?: (row: T) => string;
   initialSort?: string;
-  // Enables a drag handle per row; 	arget is the row the dragged one was dropped on (or moved onto by arrow keys).
+  // Enables a drag handle per row; `target` is the row the dragged one was dropped on (or moved onto by arrow keys).
   onMove?: (row: T, target: T) => void;
 }) {
   const [drag, setDrag] = useState<{ armed?: string; dragging?: string; over?: string }>({});
@@ -509,7 +537,7 @@ export function ListItem(props: {
   );
 }
 
-// Entries may be alse so callers can include optional facts inline.
+// Entries may be `false` so callers can include optional facts inline.
 export function Facts(props: { items: ([ComponentChildren, ComponentChildren] | false)[] }) {
   return (
     <div class="facts">

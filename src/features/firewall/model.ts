@@ -1,5 +1,5 @@
 import { inSubnet, intToIp4, ip4ToInt, subnet } from '../../lib/net';
-import { ifaceCidr, sortInterfaces, zoneOfIp } from '../../lib/order';
+import { ifaceCidr, sortedInterfaces, zoneOfIp } from '../../lib/order';
 import { list, opt, type Section } from '../../lib/uci';
 import { zones } from '../../lib/zones';
 
@@ -112,12 +112,7 @@ const firstPort = (v: string | undefined) => Number(/\d+/.exec(v ?? '')?.[0] ?? 
 
 // Port forwards grouped by the interface their target lives in (interface order), then by address and external port.
 export function groupForwards(forwards: Section[], network: Section[], firewall: Section[]): ForwardGroup[] {
-  const ifaces = sortInterfaces(
-    network.filter((s) => s['.type'] === 'interface' && s['.name'] !== 'loopback'),
-    (s) => s['.name'],
-    network,
-    firewall,
-  );
+  const ifaces = sortedInterfaces(network, firewall);
   const holder = (ip: string) =>
     ifaces.find((s) => {
       const c = ifaceCidr(s);

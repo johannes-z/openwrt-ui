@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { useDraft } from '../../lib/draft';
 import { intToIp4 } from '../../lib/net';
-import { sortInterfaces } from '../../lib/order';
+import { sortedInterfaces, sortInterfaces } from '../../lib/order';
 import * as uci from '../../lib/uci';
 import { bool, opt, options, type Section } from '../../lib/uci';
 import {
@@ -15,6 +15,7 @@ import {
   Loading,
   Modal,
   Page,
+  SaveFooter,
   Select,
   Table,
   Text,
@@ -39,17 +40,8 @@ export function Pools() {
     x.network,
     x.firewall,
   );
-  const withoutPool = sortInterfaces(
-    x.network.filter(
-      (n) =>
-        n['.type'] === 'interface' &&
-        opt(n, 'proto') === 'static' &&
-        n['.name'] !== 'loopback' &&
-        !sections.some((s) => (opt(s, 'interface') ?? s['.name']) === n['.name']),
-    ),
-    (n) => n['.name'],
-    x.network,
-    x.firewall,
+  const withoutPool = sortedInterfaces(x.network, x.firewall).filter(
+    (n) => opt(n, 'proto') === 'static' && !sections.some((s) => (opt(s, 'interface') ?? s['.name']) === n['.name']),
   );
 
   return (
@@ -156,7 +148,14 @@ function PoolEditor(props: { s?: Section; iface: string; network: Section[]; onC
       title={`DHCP pool · ${props.iface}`}
       onClose={props.onClose}
       footer={
-        <>
+        <SaveFooter
+          onClose={props.onClose}
+          invalid={invalid}
+          save={async () => {
+            const sec = props.s?.['.name'] ?? (await uci.add('dhcp', 'dhcp', {}, props.iface));
+            await uci.saveDiff('dhcp', sec, props.s ? options(props.s) : {}, d.draft);
+          }}
+        >
           {props.s && (
             <AsyncButton
               kind="danger"
@@ -173,21 +172,7 @@ function PoolEditor(props: { s?: Section; iface: string; network: Section[]; onC
             </AsyncButton>
           )}
           <span class="grow" />
-          <Button onClick={props.onClose}>Cancel</Button>
-          <AsyncButton
-            kind="primary"
-            disabled={invalid}
-            onClick={() =>
-              attempt(async () => {
-                const sec = props.s?.['.name'] ?? (await uci.add('dhcp', 'dhcp', {}, props.iface));
-                await uci.saveDiff('dhcp', sec, props.s ? options(props.s) : {}, d.draft);
-                props.onClose();
-              }, 'Changes staged')
-            }
-          >
-            Save
-          </AsyncButton>
-        </>
+        </SaveFooter>
       }
     >
       <Check

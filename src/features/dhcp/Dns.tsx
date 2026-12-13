@@ -13,6 +13,7 @@ import {
   Loading,
   Modal,
   Page,
+  SaveFooter,
   Table,
   Tabs,
   Text,
@@ -244,22 +245,14 @@ function RecordEditor(props: { type: 'domain' | 'cname'; s?: Section; onClose: (
       title={props.type === 'domain' ? 'Host record' : 'Alias'}
       onClose={props.onClose}
       footer={
-        <>
-          <Button onClick={props.onClose}>Cancel</Button>
-          <AsyncButton
-            kind="primary"
-            disabled={Object.values(errors).some(Boolean)}
-            onClick={() =>
-              attempt(async () => {
-                const sec = props.s?.['.name'] ?? (await uci.add('dhcp', props.type, {}));
-                await uci.saveDiff('dhcp', sec, props.s ? options(props.s) : {}, d.draft);
-                props.onClose();
-              }, 'Changes staged')
-            }
-          >
-            Save
-          </AsyncButton>
-        </>
+        <SaveFooter
+          onClose={props.onClose}
+          invalid={Object.values(errors).some(Boolean)}
+          save={async () => {
+            const sec = props.s?.['.name'] ?? (await uci.add('dhcp', props.type, {}));
+            await uci.saveDiff('dhcp', sec, props.s ? options(props.s) : {}, d.draft);
+          }}
+        />
       }
     >
       <Text

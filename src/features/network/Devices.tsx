@@ -16,6 +16,7 @@ import {
   Loading,
   Modal,
   Page,
+  SaveFooter,
   Select,
   Table,
   Text,
@@ -219,7 +220,7 @@ function DeviceEditor(props: { row?: Row; type?: string; network: Section[]; por
     const after = { ...d.draft, name };
     const sec = cfgSec?.['.name'] ?? (await uci.add('network', 'device', {}));
     await uci.saveDiff('network', sec, cfgSec ? options(cfgSec) : {}, after);
-    if (type !== 'bridge') return props.onClose();
+    if (type !== 'bridge') return;
     for (const o of originalVlans)
       if (!vlans.some((v) => v.section === o.section) && o.section) await uci.remove('network', o.section);
     for (const v of vlans) {
@@ -229,7 +230,6 @@ function DeviceEditor(props: { row?: Row; type?: string; network: Section[]; por
         await uci.saveDiff('network', v.section, before ? options(before) : {}, values);
       } else await uci.add('network', 'bridge-vlan', values);
     }
-    props.onClose();
   };
 
   const setFlag = (i: number, port: string, flag: string) =>
@@ -248,14 +248,7 @@ function DeviceEditor(props: { row?: Row; type?: string; network: Section[]; por
       title={isNew ? `Add ${type === 'bridge' ? 'bridge' : 'VLAN device'}` : `Device ${props.row?.name ?? ''}`}
       wide
       onClose={props.onClose}
-      footer={
-        <>
-          <Button onClick={props.onClose}>Cancel</Button>
-          <AsyncButton kind="primary" disabled={invalid} onClick={() => attempt(save, 'Changes staged')}>
-            Save
-          </AsyncButton>
-        </>
-      }
+      footer={<SaveFooter onClose={props.onClose} invalid={invalid} save={save} />}
     >
       {isNew && type === 'bridge' && (
         <Text label="Name" value={d.str('name')} onInput={(v) => d.set('name', v)} error={errors.name} />

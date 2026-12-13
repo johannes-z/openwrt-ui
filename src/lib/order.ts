@@ -46,6 +46,11 @@ export function sortInterfaces<T>(items: T[], name: (t: T) => string, network: S
   return sortBy(items, (t) => ifaceKey(name(t), network, firewall));
 }
 
+export function sortedInterfaces(network: Section[], firewall: Section[]): Section[] {
+  const ifaces = network.filter((s) => s['.type'] === 'interface' && s['.name'] !== 'loopback');
+  return sortInterfaces(ifaces, (s) => s['.name'], network, firewall);
+}
+
 function zoneKey(z: Section, network: Section[], firewall: Section[]): Key {
   const own = list(z, 'network').map((n) => ifaceKey(n, network, firewall));
   const [first] = own.sort(compareKeys);

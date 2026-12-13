@@ -1,11 +1,24 @@
 import { useState } from 'preact/hooks';
 import { useDraft } from '../../lib/draft';
 import { useConfigs, useData } from '../../lib/hooks';
-import { ifaceCidr, sortedZones, sortInterfaces } from '../../lib/order';
+import { ifaceCidr, sortedInterfaces, sortedZones, sortInterfaces } from '../../lib/order';
 import { exec } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
 import { list, opt, options, type Section } from '../../lib/uci';
-import { AsyncButton, Button, Card, Check, ErrorBox, Loading, Modal, Page, Pre, Select, Text } from '../../ui/kit';
+import {
+  AsyncButton,
+  Button,
+  Card,
+  Check,
+  ErrorBox,
+  Loading,
+  Modal,
+  Page,
+  Pre,
+  SaveFooter,
+  Select,
+  Text,
+} from '../../ui/kit';
 import { attempt } from '../../ui/toast';
 import { ZoneBadge } from '../../ui/ZoneBadge';
 import { anyZoneRules, hasForwarding, POLICIES, type Reach, reach } from './model';
@@ -57,12 +70,7 @@ export function Zones() {
   const names = zones.map((z) => opt(z, 'name') ?? '');
   const defaults = fw.find((s) => s['.type'] === 'defaults');
   const global = anyZoneRules(fw);
-  const ifaces = sortInterfaces(
-    network.filter((s) => s['.type'] === 'interface' && s['.name'] !== 'loopback'),
-    (s) => s['.name'],
-    network,
-    fw,
-  ).map((s) => s['.name']);
+  const ifaces = sortedInterfaces(network, fw).map((s) => s['.name']);
 
   const toggleFwd = (src: string, dest: string) =>
     attempt(async () => {
@@ -302,7 +310,14 @@ function ZoneEditor(props: {
       title={props.s ? `Zone ${opt(props.s, 'name') ?? ''}` : 'Add zone'}
       onClose={props.onClose}
       footer={
-        <>
+        <SaveFooter
+          onClose={props.onClose}
+          invalid={!!errors.name}
+          save={async () => {
+            const sec = props.s?.['.name'] ?? (await uci.add('firewall', 'zone', {}));
+            await uci.saveDiff('firewall', sec, props.s ? options(props.s) : {}, d.draft);
+          }}
+        >
           {props.onDelete && (
             <AsyncButton
               kind="danger"
@@ -314,21 +329,7 @@ function ZoneEditor(props: {
             </AsyncButton>
           )}
           <span class="grow" />
-          <Button onClick={props.onClose}>Cancel</Button>
-          <AsyncButton
-            kind="primary"
-            disabled={!!errors.name}
-            onClick={() =>
-              attempt(async () => {
-                const sec = props.s?.['.name'] ?? (await uci.add('firewall', 'zone', {}));
-                await uci.saveDiff('firewall', sec, props.s ? options(props.s) : {}, d.draft);
-                props.onClose();
-              }, 'Changes staged')
-            }
-          >
-            Save
-          </AsyncButton>
-        </>
+        </SaveFooter>
       }
     >
       <Text
