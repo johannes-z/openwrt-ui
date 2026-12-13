@@ -18,6 +18,7 @@ const network = () => import('../features/network');
 const dhcp = () => import('../features/dhcp');
 const firewall = () => import('../features/firewall');
 const system = () => import('../features/system');
+const setup = () => import('../features/setup');
 
 export const nav: NavGroup[] = [
   {
@@ -27,6 +28,13 @@ export const nav: NavGroup[] = [
       { path: '/metrics', title: 'Metrics', load: () => status().then((m) => m.Metrics) },
       { path: '/logs', title: 'Logs', load: () => status().then((m) => m.Logs) },
       { path: '/processes', title: 'Processes', load: () => status().then((m) => m.Processes) },
+    ],
+  },
+  {
+    title: 'Setup',
+    routes: [
+      { path: '/setup/network', title: 'Add a network', load: () => setup().then((m) => m.NetworkWizard) },
+      { path: '/setup/expose', title: 'Expose a device', load: () => setup().then((m) => m.ExposeWizard) },
     ],
   },
   {

@@ -7,6 +7,7 @@ import { opt, options, type Section } from '../../lib/uci';
 import { AsyncButton, Card, Check, ErrorBox, Loading, Page, Select, Text } from '../../ui/kit';
 import { attempt } from '../../ui/toast';
 import { invalidKeyLines } from './sshKeys';
+import { Users } from './Users';
 
 const KEYS = '/etc/dropbear/authorized_keys';
 
@@ -21,6 +22,7 @@ export function Admin() {
       <div class="grid-2">
         <div class="stack">
           <Password />
+          <Users />
           {uhttpd && <WebCard s={uhttpd} />}
         </div>
         <div class="stack">

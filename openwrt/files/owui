@@ -4,7 +4,7 @@
 
 case "$1" in
 	list)
-		echo '{ "setPassword": { "username": "root", "password": "secret" } }'
+		echo '{ "setPassword": { "username": "root", "password": "secret" }, "hashPassword": { "password": "secret" } }'
 		;;
 	call)
 		case "$2" in
@@ -21,6 +21,21 @@ case "$1" in
 				fi
 				json_init
 				json_add_int code "$code"
+				json_dump
+				;;
+			hashPassword)
+				read -r input
+				json_load "$input"
+				json_get_var password password
+				json_init
+				# rpcd compares login passwords against crypt() hashes; uhttpd -m produces one.
+				# shortcut: the password is briefly visible in the process list while uhttpd hashes it; switch to a hasher that reads stdin if OpenWrt ships one.
+				if [ -n "$password" ] && hash=$(uhttpd -m "$password"); then
+					json_add_int code 0
+					json_add_string hash "$hash"
+				else
+					json_add_int code 1
+				fi
 				json_dump
 				;;
 		esac

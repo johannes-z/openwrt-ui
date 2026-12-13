@@ -7,8 +7,8 @@
       }
     }
   },
-  "openwrt-ui": {
-    "description": "OpenWrt UI administration",
+  "openwrt-ui-view": {
+    "description": "OpenWrt UI: view status and settings",
     "read": {
       "ubus": {
         "session": ["access", "destroy"],
@@ -23,7 +23,6 @@
         "file": ["read", "stat", "exec"]
       },
       "uci": ["*"],
-      "cgi-io": ["backup"],
       "file": {
         "/tmp/dhcp.leases": ["read"],
         "/etc/crontabs/root": ["read"],
@@ -32,23 +31,25 @@
         "/lib/apk/db/installed": ["read"],
         "/usr/lib/opkg/status": ["read"],
         "/usr/bin/apk": ["stat"],
-        "/bin/cat": ["exec"],
-        "/bin/cat *": ["exec"],
+        "/bin/cat /proc/stat": ["exec"],
+        "/bin/cat /proc/net/arp": ["exec"],
+        "/bin/cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max": ["exec"],
         "/sbin/logread": ["exec"],
         "/bin/dmesg": ["exec"],
         "/bin/busybox top -bn1": ["exec"],
-        "/bin/busybox": ["exec"],
-        "/sbin/ip": ["exec"],
-        "/sbin/ip *": ["exec"],
-        "/usr/sbin/fw4": ["exec"],
+        "/sbin/ip route show": ["exec"],
+        "/sbin/ip -6 route show": ["exec"],
         "/usr/sbin/fw4 print": ["exec"],
-        "/bin/ping": ["exec"],
         "/bin/ping *": ["exec"],
-        "/usr/bin/traceroute": ["exec"],
         "/usr/bin/traceroute *": ["exec"],
-        "/usr/bin/nslookup": ["exec"],
         "/usr/bin/nslookup *": ["exec"]
       }
+    }
+  },
+  "openwrt-ui": {
+    "description": "OpenWrt UI: change settings and maintain the router",
+    "read": {
+      "cgi-io": ["backup"]
     },
     "write": {
       "ubus": {
@@ -57,7 +58,7 @@
         "network.interface.*": ["up", "down"],
         "rc": ["init"],
         "file": ["write", "exec"],
-        "owui": ["setPassword"]
+        "owui": ["setPassword", "hashPassword"]
       },
       "uci": ["*"],
       "cgi-io": ["upload"],
@@ -67,17 +68,11 @@
         "/etc/dropbear/authorized_keys": ["write"],
         "/tmp/firmware.bin": ["write"],
         "/tmp/backup.tar.gz": ["write"],
-        "/bin/kill": ["exec"],
         "/bin/kill *": ["exec"],
-        "/bin/date": ["exec"],
         "/bin/date *": ["exec"],
-        "/sbin/sysupgrade": ["exec"],
         "/sbin/sysupgrade *": ["exec"],
-        "/sbin/firstboot": ["exec"],
         "/sbin/firstboot *": ["exec"],
-        "/usr/bin/apk": ["exec"],
         "/usr/bin/apk *": ["exec"],
-        "/bin/opkg": ["exec"],
         "/bin/opkg *": ["exec"]
       }
     }

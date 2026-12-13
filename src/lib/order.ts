@@ -1,5 +1,5 @@
 // One display order for interfaces and zones everywhere: internal networks by address (CIDR), uplinks last.
-import { ip4ToInt, maskToPrefix } from './net';
+import { inSubnet, intToIp4, ip4ToInt, maskToPrefix, subnet } from './net';
 import { bool, list, opt, type Section } from './uci';
 import { zoneOf, zones } from './zones';
 
@@ -63,4 +63,15 @@ export function zoneRank(network: Section[], firewall: Section[]) {
     const i = names.indexOf(name);
     return i === -1 ? names.length : i;
   };
+}
+
+// Which zone an address belongs to, through the interface whose subnet holds it.
+export function zoneOfIp(ip: string, network: Section[], firewall: Section[]): string | undefined {
+  const iface = network.find((s) => {
+    if (s['.type'] !== 'interface') return false;
+    const c = ifaceCidr(s);
+    const net = c && subnet(intToIp4(c.ip), c.prefix);
+    return net !== undefined && inSubnet(ip, net);
+  });
+  return iface ? opt(zoneOf(firewall, iface['.name']), 'name') : undefined;
 }

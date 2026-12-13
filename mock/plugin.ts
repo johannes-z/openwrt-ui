@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import { writeBackup } from './backup.ts';
 import { Runtime } from './runtime.ts';
-import { dispatch } from './ubus.ts';
+import { dispatch, sessionCanWrite } from './ubus.ts';
 import { UciStore } from './uci-store.ts';
 
 const ROOT = join(import.meta.dirname, '.state');
@@ -71,13 +71,23 @@ export function mockUbus(): Plugin {
 
       server.middlewares.use('/cgi-bin/cgi-backup', (req, res, next) => {
         if (req.method !== 'POST') return next();
-        const files = readdirSync(CONFIG_DIR).map((f): [string, Buffer] => [
-          `etc/config/${f}`,
-          readFileSync(join(CONFIG_DIR, f)),
-        ]);
-        res.setHeader('Content-Type', 'application/x-targz');
-        res.setHeader('Content-Disposition', 'attachment; filename="backup-mock.tar.gz"');
-        res.end(writeBackup(files));
+        void (async () => {
+          const sid = new URLSearchParams((await body(req)).toString()).get('sessionid') ?? '';
+          if (!sessionCanWrite(sid)) {
+            res.statusCode = 403;
+            return res.end('Access to backup denied');
+          }
+          const files = readdirSync(CONFIG_DIR).map((f): [string, Buffer] => [
+            `etc/config/${f}`,
+            readFileSync(join(CONFIG_DIR, f)),
+          ]);
+          res.setHeader('Content-Type', 'application/x-targz');
+          res.setHeader('Content-Disposition', 'attachment; filename="backup-mock.tar.gz"');
+          res.end(writeBackup(files));
+        })().catch((e: unknown) => {
+          res.statusCode = 500;
+          res.end(String(e));
+        });
       });
 
       server.middlewares.use('/cgi-bin/cgi-upload', (req, res, next) => {
@@ -91,6 +101,11 @@ export function mockUbus(): Plugin {
           }).formData();
           const file = form.get('filedata');
           const filename = form.get('filename');
+          const sid = form.get('sessionid');
+          if (typeof sid !== 'string' || !sessionCanWrite(sid)) {
+            res.statusCode = 403;
+            return res.end('Access to upload denied');
+          }
           if (!(file instanceof Blob) || typeof filename !== 'string') {
             res.statusCode = 400;
             return res.end('filename and filedata are required');

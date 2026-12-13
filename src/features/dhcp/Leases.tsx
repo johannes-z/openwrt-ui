@@ -179,9 +179,14 @@ export function Leases() {
                       label: '',
                       class: 'actions',
                       render: (c) => (
-                        <Button small onClick={() => setEditor({ client: c })}>
-                          {c.host ? 'Edit reservation' : 'Reserve IP'}
-                        </Button>
+                        <>
+                          <a class="btn sm" href={`#/setup/expose?mac=${encodeURIComponent(c.mac)}`}>
+                            Open port
+                          </a>{' '}
+                          <Button small onClick={() => setEditor({ client: c })}>
+                            {c.host ? 'Edit reservation' : 'Reserve IP'}
+                          </Button>
+                        </>
                       ),
                     },
                   ]}

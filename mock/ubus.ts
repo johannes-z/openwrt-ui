@@ -1,5 +1,5 @@
 // Mock of the ubus objects the UI uses, with rpcd's result conventions: [status] or [status, data].
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readBackup } from './backup.ts';
 import { available, packages, type Runtime, services } from './runtime.ts';
 import { INVALID_ARGUMENT, NOT_FOUND, UbusError, type UciStore } from './uci-store.ts';
@@ -10,11 +10,44 @@ export interface Ctx {
   rt: Runtime;
   uploads: Map<string, Buffer>;
 }
-type Handler = (args: Args, ctx: Ctx) => unknown;
+type Handler = (args: Args, ctx: Ctx & { sid: string }) => unknown;
 
 const NULL_SID = '00000000000000000000000000000000';
 const SESSION_TIMEOUT = 300;
-const sessions = new Map<string, number>();
+const sessions = new Map<string, { seen: number; canWrite: boolean }>();
+
+// Stand-in for the router's crypt() hash from `uhttpd -m`; only the mock ever checks it.
+export const mockHash = (password: string) =>
+  `$1$mock$${createHash('sha256').update(password).digest('base64url').slice(0, 22)}`;
+
+const WRITE_METHODS = new Set([
+  'uci.set',
+  'uci.add',
+  'uci.delete',
+  'uci.rename',
+  'uci.order',
+  'uci.revert',
+  'uci.commit',
+  'uci.apply',
+  'uci.confirm',
+  'system.reboot',
+  'rc.init',
+  'file.write',
+  'owui.setPassword',
+  'owui.hashPassword',
+]);
+const WRITE_COMMANDS = ['/bin/kill', '/bin/date', '/sbin/sysupgrade', '/sbin/firstboot', '/usr/bin/apk', '/bin/opkg'];
+
+function isWrite(object: string, method: string, args: Args) {
+  if (/^network\.interface\./.test(object)) return true;
+  if (object === 'file' && method === 'exec') return WRITE_COMMANDS.includes(str(args.command));
+  return WRITE_METHODS.has(`${object}.${method}`);
+}
+
+// Mirrors rpcd: a session may write when its login's write list grants the openwrt-ui group (or everything).
+export function sessionCanWrite(sid: string) {
+  return sessions.get(sid)?.canWrite === true;
+}
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const strs = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
@@ -143,10 +176,17 @@ function exec(cmd: string, params: string[], { rt, uci, uploads }: Ctx): unknown
 }
 
 const handlers: Record<string, Handler> = {
-  'session.login': (a, { rt }) => {
-    if (!rt.checkPassword(str(a.username), str(a.password))) throw new UbusError(6);
+  'session.login': (a, { rt, uci }) => {
+    const login = uci.live('rpcd').find((s) => s.type === 'login' && s.options.username === str(a.username));
+    const stored = String(login?.options.password ?? '');
+    const system = /^\$p\$(.+)$/.exec(stored)?.[1];
+    const ok = system
+      ? rt.checkPassword(system, str(a.password))
+      : stored !== '' && stored === mockHash(str(a.password));
+    if (!login || !ok) throw new UbusError(6);
+    const write = [login.options.write ?? []].flat();
     const sid = randomBytes(16).toString('hex');
-    sessions.set(sid, Date.now());
+    sessions.set(sid, { seen: Date.now(), canWrite: write.includes('*') || write.includes('openwrt-ui') });
     rt.log('authpriv.info', 'rpcd', `login for ${str(a.username)} succeeded`);
     return {
       ubus_rpc_session: sid,
@@ -265,6 +305,10 @@ const handlers: Record<string, Handler> = {
     return exec(cmd, strs(a.params), ctx);
   },
 
+  'session.access': (a, ctx) => ({
+    access: !(str(a.scope) === 'ubus' && isWrite(str(a.object), str(a.function), {})) || sessionCanWrite(ctx.sid),
+  }),
+  'owui.hashPassword': (a) => ({ code: 0, hash: mockHash(str(a.password)) }),
   'owui.setPassword': (a, { rt }) => {
     if (str(a.username) !== 'root') throw new UbusError(NOT_FOUND);
     rt.setPassword(str(a.password));
@@ -276,12 +320,13 @@ export async function dispatch(sid: string, object: string, method: string, args
   const ifaceAction = /^network\.interface\.(.+)$/.exec(object);
   const isLogin = object === 'session' && method === 'login';
   if (!isLogin) {
-    const seen = sessions.get(sid);
-    if (sid === NULL_SID || seen === undefined || Date.now() - seen > SESSION_TIMEOUT * 1000) {
+    const s = sessions.get(sid);
+    if (sid === NULL_SID || s === undefined || Date.now() - s.seen > SESSION_TIMEOUT * 1000) {
       sessions.delete(sid);
       return { error: { code: -32002, message: 'Access denied' } };
     }
-    sessions.set(sid, Date.now());
+    s.seen = Date.now();
+    if (!s.canWrite && isWrite(object, method, args)) return [6];
   }
   if (ifaceAction?.[1]) {
     if (method === 'up' || method === 'renew') ctx.rt.restartInterface(ifaceAction[1]);
@@ -295,7 +340,7 @@ export async function dispatch(sid: string, object: string, method: string, args
         : NOT_FOUND,
     ];
   try {
-    const data = await fn(args, ctx);
+    const data = await fn(args, { ...ctx, sid });
     return data === undefined ? [0] : [0, data];
   } catch (e) {
     if (e instanceof UbusError) return [e.code];

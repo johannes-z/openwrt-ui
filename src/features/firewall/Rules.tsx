@@ -85,9 +85,14 @@ export function PortForwards() {
     <Page
       title="Port forwards"
       actions={
-        <Button kind="primary" onClick={() => setEditing('new')}>
-          Add port forward
-        </Button>
+        <>
+          <a class="btn" href="#/setup/expose">
+            Expose a device
+          </a>
+          <Button kind="primary" onClick={() => setEditing('new')}>
+            Add port forward
+          </Button>
+        </>
       }
     >
       <ErrorBox error={cfg.error} />

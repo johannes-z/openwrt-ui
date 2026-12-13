@@ -13,6 +13,11 @@ A small, fast web interface for OpenWrt routers. It is a static single-page app 
 - System and kernel log with search, severity filter and auto-refresh
 - Processes with terminate/kill
 
+**Guided setup**
+
+- Add a network: a guest or IoT/smart-home network in one form. It creates the bridge, interface, DHCP pool, a firewall zone that only allows DHCP and DNS to the router, internet access, access from chosen zones and the Wi-Fi networks. A free subnet and name are suggested, and a summary lists every step before anything is staged.
+- Expose a device: open a port for a device (presets for HTTPS, SSH, WireGuard, Plex, Minecraft or custom ports). Reserves the device's address in the same step if needed and warns about ports that are already forwarded. Also available as "Open port" next to each client.
+
 **Network**
 
 - Interfaces: status cards (addresses, gateway, traffic, uptime, DHCP pool) with restart/stop; editor for static, DHCP, DHCPv6, PPPoE and unmanaged interfaces covering addresses (CIDR), DNS, MTU, metric, IPv6 assignment, the firewall zone and the DHCP server, all in one dialog
@@ -40,13 +45,14 @@ A small, fast web interface for OpenWrt routers. It is a static single-page app 
 
 - Hostname, timezone, logging, NTP; sync the router clock to the browser
 - Router password, SSH server settings and authorized keys, HTTPS redirect
+- Users: extra logins with their own password, as **Administrator** or **Read-only**. Read-only users see status and all settings (including Wi-Fi and PPPoE passwords) but cannot change anything, run maintenance commands or download backups.
 - Software: installed packages, update, search, install and remove (works with both `apk` and `opkg`)
 - Startup: enable, disable, start, stop or restart services; edit `/etc/rc.local`
 - Scheduled tasks (crontab) with validation
 - Backup download and restore, firmware upload with image verification before flashing, factory reset, reboot
 - UCI editor: view and edit every option of every `/etc/config` file, for settings without a dedicated page (LEDs, mount points, add-on packages, …)
 
-**Changes work like LuCI's.** Every edit is staged on the router, not applied. The _Unsaved changes_ dialog shows the pending changes as a runnable `uci` script (you can also copy it), and **Save & Apply** commits them with LuCI's rollback protection: if the router becomes unreachable, for example after an IP change, it rolls back automatically after 30 seconds.
+**Changes work like LuCI's, with less friction.** Every edit is staged on the router, not applied. While changes are pending, a bar at the bottom of every page offers **Apply now**, **Revert** and **Review**. Review shows the pending changes as a runnable `uci` script you can also copy. Applying uses LuCI's rollback protection: if the router becomes unreachable, for example after an IP change, it rolls back automatically after 30 seconds.
 
 | Clients & leases                         | Firewall zones                             | Metrics                                  |
 | ---------------------------------------- | ------------------------------------------ | ---------------------------------------- |
@@ -79,12 +85,12 @@ To build an installable package instead, add the `openwrt/` directory to an Open
 
 ### What gets installed
 
-| Path                                    | Purpose                                                                                |
-| --------------------------------------- | -------------------------------------------------------------------------------------- |
-| `/www/ui/`                              | The static web app                                                                     |
-| `/www/index.html`                       | Start page that redirects to `/ui/` (deploy only; LuCI's original kept as `luci.html`) |
-| `/usr/share/rpcd/acl.d/openwrt-ui.json` | rpcd permissions: which ubus calls, UCI configs, files and commands the UI may use     |
-| `/usr/libexec/rpcd/owui`                | A small shell plugin for changing the password (rpcd has no built-in call for this)    |
+| Path                                    | Purpose                                                                                               |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `/www/ui/`                              | The static web app                                                                                    |
+| `/www/index.html`                       | Start page that redirects to `/ui/` (deploy only; LuCI's original kept as `luci.html`)                |
+| `/usr/share/rpcd/acl.d/openwrt-ui.json` | rpcd permissions: `openwrt-ui-view` (read-only role) and `openwrt-ui` (changes, backups, maintenance) |
+| `/usr/libexec/rpcd/owui`                | A small shell plugin for changing the password (rpcd has no built-in call for this)                   |
 
 ## Try it without a router
 

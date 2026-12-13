@@ -1,10 +1,12 @@
 import type { ComponentType } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { useCanWrite } from '../lib/access';
 import { useData, usePendingCount, useRoute } from '../lib/hooks';
 import { call, errorText, logout, NULL_SID, session } from '../lib/rpc';
 import { refreshChanges } from '../lib/uci';
-import { Button, ErrorBox, Loading } from '../ui/kit';
+import { Badge, Button, ErrorBox, Loading } from '../ui/kit';
 import { attempt, notify, Toasts } from '../ui/toast';
+import { ApplyBar } from './ApplyBar';
 import { ChangesDialog } from './ChangesDialog';
 import { Login } from './Login';
 import { nav, routes } from './routes';
@@ -23,6 +25,7 @@ export function App() {
 function Shell(props: { onLogout: () => void }) {
   const { path } = useRoute();
   const pending = usePendingCount();
+  const canWrite = useCanWrite();
   const [showChanges, setShowChanges] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const board = useData(() => call<{ hostname: string; model: string }>('system', 'board'));
@@ -54,9 +57,15 @@ function Shell(props: { onLogout: () => void }) {
           <Button class="menu-btn" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu">
             ☰
           </Button>
-          <Button kind={pending ? 'primary' : undefined} onClick={() => setShowChanges(true)}>
-            Unsaved changes {pending > 0 && <span class="count">{pending}</span>}
-          </Button>
+          {canWrite === false ? (
+            <Badge tone="info" title="This login can view everything but change nothing">
+              Read-only
+            </Badge>
+          ) : (
+            <Button kind={pending ? 'primary' : undefined} onClick={() => setShowChanges(true)}>
+              Unsaved changes {pending > 0 && <span class="count">{pending}</span>}
+            </Button>
+          )}
           <Button
             onClick={() => {
               void attempt(logout).then(props.onLogout);
@@ -67,6 +76,7 @@ function Shell(props: { onLogout: () => void }) {
         </div>
         {route && <Lazy key={route.path} load={route.load} />}
       </div>
+      {canWrite && pending > 0 && <ApplyBar pending={pending} onReview={() => setShowChanges(true)} />}
       {showChanges && <ChangesDialog onClose={() => setShowChanges(false)} />}
     </div>
   );

@@ -1,7 +1,7 @@
 import { inSubnet, intToIp4, ip4ToInt, subnet } from '../../lib/net';
-import { ifaceCidr, sortInterfaces } from '../../lib/order';
+import { ifaceCidr, sortInterfaces, zoneOfIp } from '../../lib/order';
 import { list, opt, type Section } from '../../lib/uci';
-import { zoneOf, zones } from '../../lib/zones';
+import { zones } from '../../lib/zones';
 
 export const POLICIES: [string, string][] = [
   ['ACCEPT', 'accept'],
@@ -138,17 +138,6 @@ export function groupForwards(forwards: Section[], network: Section[], firewall:
     groups.find((g) => g.key === key)?.forwards.push(f);
   }
   return groups.filter((g) => g.forwards.length).map((g) => ({ ...g, forwards: g.forwards.sort(byPort) }));
-}
-
-// Which zone an address belongs to, through the interface whose subnet holds it.
-function zoneOfIp(ip: string, network: Section[], firewall: Section[]): string | undefined {
-  const iface = network.find((s) => {
-    if (s['.type'] !== 'interface') return false;
-    const c = ifaceCidr(s);
-    const net = c && subnet(intToIp4(c.ip), c.prefix);
-    return net !== undefined && inSubnet(ip, net);
-  });
-  return iface ? opt(zoneOf(firewall, iface['.name']), 'name') : undefined;
 }
 
 export type Reach =
