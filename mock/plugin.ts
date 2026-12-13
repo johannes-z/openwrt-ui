@@ -1,0 +1,107 @@
+import { cpSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import type { Plugin } from 'vite';
+import { writeBackup } from './backup.ts';
+import { Runtime } from './runtime.ts';
+import { dispatch } from './ubus.ts';
+import { UciStore } from './uci-store.ts';
+
+const ROOT = join(import.meta.dirname, '.state');
+const CONFIG_DIR = join(ROOT, 'config');
+const SEED_DIR = join(import.meta.dirname, 'seed');
+
+interface RpcRequest {
+  id: number;
+  method: string;
+  params: [string, string, string, Record<string, unknown>];
+}
+
+async function body(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  return Buffer.concat(chunks);
+}
+
+function json(res: ServerResponse, data: unknown) {
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(data));
+}
+
+export function mockUbus(): Plugin {
+  return {
+    name: 'mock-ubus',
+    configureServer(server) {
+      if (!UciStore.exists(CONFIG_DIR)) {
+        mkdirSync(CONFIG_DIR, { recursive: true });
+        cpSync(SEED_DIR, CONFIG_DIR, { recursive: true });
+      }
+      const uci = new UciStore(CONFIG_DIR, (configs) => {
+        console.log(`[mock] applied: ${configs.join(', ')} -> ${CONFIG_DIR}`);
+        rt.onApply(configs);
+      });
+      const rt = new Runtime(ROOT, (name) => uci.live(name));
+      // Uploaded files (firmware, backups) stay in memory like /tmp on the router.
+      const uploads = new Map<string, Buffer>();
+      const ctx = { uci, rt, uploads };
+      console.log(
+        `[mock] ubus mock active, configs in ${CONFIG_DIR}. Login: root with empty password (until changed).`,
+      );
+
+      server.middlewares.use('/ubus', (req, res, next) => {
+        if (req.method !== 'POST') return next();
+        void (async () => {
+          const raw = JSON.parse((await body(req)).toString()) as RpcRequest | RpcRequest[];
+          const reqs = Array.isArray(raw) ? raw : [raw];
+          const replies = await Promise.all(
+            reqs.map(async (r) => {
+              const [sid, object, method, args] = r.params;
+              const result = await dispatch(sid, object, method, args ?? {}, ctx);
+              return Array.isArray(result)
+                ? { jsonrpc: '2.0', id: r.id, result }
+                : { jsonrpc: '2.0', id: r.id, ...result };
+            }),
+          );
+          json(res, Array.isArray(raw) ? replies : replies[0]);
+        })().catch((e: unknown) => {
+          res.statusCode = 500;
+          res.end(String(e));
+        });
+      });
+
+      server.middlewares.use('/cgi-bin/cgi-backup', (req, res, next) => {
+        if (req.method !== 'POST') return next();
+        const files = readdirSync(CONFIG_DIR).map((f): [string, Buffer] => [
+          `etc/config/${f}`,
+          readFileSync(join(CONFIG_DIR, f)),
+        ]);
+        res.setHeader('Content-Type', 'application/x-targz');
+        res.setHeader('Content-Disposition', 'attachment; filename="backup-mock.tar.gz"');
+        res.end(writeBackup(files));
+      });
+
+      server.middlewares.use('/cgi-bin/cgi-upload', (req, res, next) => {
+        if (req.method !== 'POST') return next();
+        void (async () => {
+          const buf = await body(req);
+          const form = await new Request('http://mock/', {
+            method: 'POST',
+            headers: { 'content-type': req.headers['content-type'] ?? '' },
+            body: new Uint8Array(buf),
+          }).formData();
+          const file = form.get('filedata');
+          const filename = form.get('filename');
+          if (!(file instanceof Blob) || typeof filename !== 'string') {
+            res.statusCode = 400;
+            return res.end('filename and filedata are required');
+          }
+          uploads.set(filename, Buffer.from(await file.arrayBuffer()));
+          json(res, { size: file.size, checksum: 'mock', sha256sum: 'mock' });
+        })().catch((e: unknown) => {
+          res.statusCode = 500;
+          res.end(String(e));
+        });
+      });
+    },
+  };
+}

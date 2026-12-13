@@ -1,0 +1,126 @@
+# OpenWrt UI
+
+A small, fast web interface for OpenWrt routers. It is a static single-page app (about **60 KB gzipped**, 175 KB uncompressed in total, loaded per section on demand) that talks directly to the router's existing `rpcd`/`ubus` JSON-RPC endpoint, the same backend LuCI uses. There is no server-side code to run: no Lua, no ucode, no CGI templates.
+
+![Overview](docs/screenshots/overview.jpg)
+
+## Features
+
+**Status**
+
+- Overview: system, firmware, uptime, load, memory and flash usage, interfaces, Wi-Fi radios, live CPU/traffic sparklines
+- Metrics: live charts for traffic per device, CPU, load, memory and tracked connections, plus Wi-Fi signal per client and per-device counters with error/drop totals
+- System and kernel log with search, severity filter and auto-refresh
+- Processes with terminate/kill
+
+**Network**
+
+- Interfaces: status cards (addresses, gateway, traffic, uptime, DHCP pool) with restart/stop; editor for static, DHCP, DHCPv6, PPPoE and unmanaged interfaces covering addresses (CIDR), DNS, MTU, metric, IPv6 assignment, the firewall zone and the DHCP server, all in one dialog
+- Devices & VLANs: every physical and configured device with link speed, MAC, MTU and members; bridge editor with a port × VLAN matrix for bridge VLAN filtering (untagged, tagged, PVID); 802.1Q VLAN devices
+- Wireless: radios (band, channel, width, power, country), SSIDs (security, network, hidden, isolation, 802.11r) with on/off switches, connected clients with signal and rates, scan for nearby networks
+- Static routes (IPv4/IPv6) and the active routing table
+- Diagnostics: ping, traceroute, DNS lookup
+
+**DHCP & DNS**
+
+- Clients & leases: one list merging DHCP leases, static reservations, the ARP table and Wi-Fi associations, showing online status, wired or Wi-Fi with signal, lease countdown and network. Filter by type, network and online state; reserve an address in one click or for many clients at once. Per-pool usage bars show dynamic, reserved and free addresses.
+- Static leases: conflict detection (duplicate IP or MAC, router address, outside every subnet, address currently leased to another device), "suggest free address" that prefers addresses outside the dynamic pool, several MACs per host, DNS registration, DHCPv6 DUID/host ID, bulk delete, CSV export and import (CSV or `/etc/ethers` style)
+- DHCP pools per interface with a live range preview, DHCPv6/RA modes and DHCP options
+- DNS: resolver settings (upstream servers, rebind protection, overrides, and more) plus local host records and CNAME aliases
+
+**Firewall**
+
+- Zones with policy badges, a clickable zone-to-zone forwarding matrix, and the default policies and offloading settings
+- Port forwards with on/off switches, internal-host picker from known clients, source restrictions, NAT loopback
+- Traffic rules shown as plain sentences ("Allow TCP from zone wan to this device port 22"), with on/off switches, reordering, zone filter and search
+- NAT rules (SNAT, MASQUERADE, exclusions)
+- View the active fw4/nftables ruleset
+
+**System**
+
+- Hostname, timezone, logging, NTP; sync the router clock to the browser
+- Router password, SSH server settings and authorized keys, HTTPS redirect
+- Software: installed packages, update, search, install and remove (works with both `apk` and `opkg`)
+- Startup: enable, disable, start, stop or restart services; edit `/etc/rc.local`
+- Scheduled tasks (crontab) with validation
+- Backup download and restore, firmware upload with image verification before flashing, factory reset, reboot
+- UCI editor: view and edit every option of every `/etc/config` file, for settings without a dedicated page (LEDs, mount points, add-on packages, …)
+
+**Changes work like LuCI's.** Every edit is staged on the router, not applied. The _Unsaved changes_ dialog shows the pending changes as a runnable `uci` script (you can also copy it), and **Save & Apply** commits them with LuCI's rollback protection: if the router becomes unreachable, for example after an IP change, it rolls back automatically after 30 seconds.
+
+| Clients & leases                         | Firewall zones                             | Metrics                                  |
+| ---------------------------------------- | ------------------------------------------ | ---------------------------------------- |
+| ![Clients](docs/screenshots/clients.jpg) | ![Firewall](docs/screenshots/firewall.jpg) | ![Metrics](docs/screenshots/metrics.jpg) |
+
+## Requirements on the router
+
+These packages, which every image with LuCI already includes:
+
+`rpcd` · `rpcd-mod-file` · `rpcd-mod-iwinfo` · `uhttpd` · `uhttpd-mod-ubus` · `cgi-io`
+
+On an image without LuCI, install them first (`apk add …` on OpenWrt 25+, `opkg install …` before). OpenWrt UI can be installed alongside LuCI or instead of it.
+
+## Install
+
+Requires [Bun](https://bun.sh) on your computer and SSH access to the router. Replace the address with yours:
+
+```sh
+bun install
+bun run deploy root@192.168.1.1
+```
+
+This builds the UI and installs it over a single SSH connection, so you enter the router password once. To skip the password entirely, add your public key under _Administration → SSH public keys_.
+
+Then open `http://192.168.1.1/` and log in as `root` with the router password. Running the same command again updates the UI.
+
+The router address now opens OpenWrt UI. LuCI, if installed, stays available at `/cgi-bin/luci/`; its original start page is kept as `/www/luci.html`. To make LuCI the start page again, run `mv /www/luci.html /www/index.html` on the router.
+
+To build an installable package instead, add the `openwrt/` directory to an OpenWrt SDK or buildroot as a package feed (run `bun run build` first; the package installs `../dist`). The package does not replace the start page, because LuCI owns `/www/index.html`.
+
+### What gets installed
+
+| Path                                    | Purpose                                                                                |
+| --------------------------------------- | -------------------------------------------------------------------------------------- |
+| `/www/ui/`                              | The static web app                                                                     |
+| `/www/index.html`                       | Start page that redirects to `/ui/` (deploy only; LuCI's original kept as `luci.html`) |
+| `/usr/share/rpcd/acl.d/openwrt-ui.json` | rpcd permissions: which ubus calls, UCI configs, files and commands the UI may use     |
+| `/usr/libexec/rpcd/owui`                | A small shell plugin for changing the password (rpcd has no built-in call for this)    |
+
+## Try it without a router
+
+The mock serves a simulated router (dual-band Wi-Fi, DSA switch, a dozen clients, live counters) behind the same ubus API:
+
+```sh
+bun install
+bun run mock
+```
+
+Open the printed address and log in as `root` with an empty password (use _Administration → Router password_ to set one).
+
+The mock behaves like rpcd: edits are staged per session, `uci changes` lists them, and **Save & Apply** writes real UCI files to `mock/.state/config/`, so you can inspect exactly what would land in `/etc/config` on a router. Applying with rollback really rolls back if it isn't confirmed. Status pages reflect the applied configuration; for example, a new static lease changes that client's address. Run `bun run mock:reset` to start over from `mock/seed/`.
+
+To explore your own router's configuration, download a backup on the router (LuCI or OpenWrt UI: _Backup & flash → Download backup_), then restore it in the mock under _Backup & flash → Restore_. The mock loads `/etc/config/*`, `/etc/rc.local`, the crontab and the SSH keys from the archive. The simulated hardware (ports, bridges, VLAN devices) follows the restored configuration. Your backup stays on your machine, in the git-ignored `mock/.state/`.
+
+Development against real hardware: `ROUTER=http://192.168.1.1 bun run dev` proxies `/ubus` and `/cgi-bin` to the router.
+
+## Scripts
+
+| Command                        | Purpose                                                          |
+| ------------------------------ | ---------------------------------------------------------------- |
+| `bun run mock`                 | Dev server with the simulated router                             |
+| `bun run dev`                  | Dev server; set `ROUTER` to proxy to a real router               |
+| `bun run build`                | Typecheck and build into `dist/`                                 |
+| `bun run test`                 | Unit tests                                                       |
+| `bun run typecheck`            | TypeScript check only                                            |
+| `bun run fmt`                  | Format with bun's built-in formatter (settings in `bunfig.toml`) |
+| `bun run lint`                 | Lint with bun's built-in linter, including type-aware rules      |
+| `bun run mock:reset`           | Reset the mock's state                                           |
+| `bun run deploy <user@router>` | Build and install on a router over one SSH connection            |
+
+## Limitations
+
+- **Not yet tested on real OpenWrt hardware.** It was developed against the mock, which follows rpcd's documented behavior. Treat it as a preview on production routers and keep LuCI installed until you've confirmed your setup works.
+- It covers LuCI's core (`luci-mod-status`, `luci-mod-network`, `luci-mod-system`, firewall, DHCP/DNS) plus the UCI editor. It does not load LuCI add-on apps (`luci-app-*`); their settings can be edited with the UCI editor.
+- Metric history is collected while the page is open and isn't stored on the router.
+- English only.
+- In the mock, flashing firmware is simulated: the image is accepted but nothing is flashed. Restoring a backup works (see above).

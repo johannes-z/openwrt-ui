@@ -1,0 +1,28 @@
+#!/bin/sh
+# rpcd plugin: the few operations that core rpcd objects cannot express.
+. /usr/share/libubox/jshn.sh
+
+case "$1" in
+	list)
+		echo '{ "setPassword": { "username": "root", "password": "secret" } }'
+		;;
+	call)
+		case "$2" in
+			setPassword)
+				read -r input
+				json_load "$input"
+				json_get_var username username
+				json_get_var password password
+				code=1
+				if [ -n "$password" ] && grep -q "^${username}:" /etc/passwd; then
+					# busybox passwd reads the new password twice from stdin, same approach as LuCI.
+					(printf '%s\n' "$password"; sleep 1; printf '%s\n' "$password") | passwd "$username" >/dev/null 2>&1
+					code=$?
+				fi
+				json_init
+				json_add_int code "$code"
+				json_dump
+				;;
+		esac
+		;;
+esac
