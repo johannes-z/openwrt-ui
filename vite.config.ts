@@ -14,7 +14,6 @@ const config = (mode: string): UserConfig => ({
   plugins: [preact(), mode === 'mock' && mockUbus()],
   server: mode === 'mock' ? {} : { proxy: routerProxy(process.env.ROUTER) },
   build: {
-    target: 'es2020',
     cssCodeSplit: false,
     modulePreload: false,
     reportCompressedSize: true,
@@ -23,8 +22,8 @@ const config = (mode: string): UserConfig => ({
         entryFileNames: 'app.[hash].js',
         chunkFileNames: '[name].[hash].js',
         assetFileNames: '[name].[hash][extname]',
-        // Shared helpers go into one chunk; many tiny files cost more round trips than bytes on a router.
-        manualChunks: (id) => (/[\\/]src[\\/](lib|ui)[\\/]/.test(id) ? 'common' : undefined),
+        // Everything but the pages joins the entry file: one request for the shell, then one per page group.
+        manualChunks: (id) => (/[\\/]src[\\/]features[\\/]/.test(id) ? undefined : 'app'),
       },
     },
   },

@@ -1,6 +1,6 @@
 # OpenWrt UI
 
-A small, fast web interface for OpenWrt routers. It is a static single-page app (about **60 KB gzipped**, 175 KB uncompressed in total, loaded per section on demand) that talks directly to the router's existing `rpcd`/`ubus` JSON-RPC endpoint, the same backend LuCI uses. There is no server-side code to run: no Lua, no ucode, no CGI templates.
+A small, fast web interface for OpenWrt routers. It is a static single-page app (about **70 KB gzipped**, 205 KB uncompressed in total, loaded per section on demand; LuCI installs about 2.8 MB) that talks directly to the router's existing `rpcd`/`ubus` JSON-RPC endpoint, the same backend LuCI uses. There is no server-side code to run: no Lua, no ucode, no CGI templates.
 
 ![Overview](docs/screenshots/overview.jpg)
 
