@@ -1,5 +1,5 @@
 // Writes the release folder that CI zips: `bun scripts/package.ts release/openwrt-ui`.
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { bundle } from './deploy.ts';
 
@@ -15,4 +15,5 @@ for (const entry of bundle()) {
   writeFileSync(path, entry.data);
   chmodSync(path, entry.mode ?? 0o644);
 }
+copyFileSync(join(import.meta.dirname, '..', 'LICENSE'), join(out, 'LICENSE'));
 console.log(`Packaged ${out}`);

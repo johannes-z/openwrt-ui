@@ -149,3 +149,7 @@ Development against real hardware: `ROUTER=http://192.168.1.1 bun run dev` proxi
 - Metric history is collected while the page is open and isn't stored on the router.
 - English only.
 - In the mock, flashing firmware is simulated: the image is accepted but nothing is flashed. Restoring a backup works (see above).
+
+## License
+
+[MIT](LICENSE)

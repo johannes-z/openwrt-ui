@@ -4,6 +4,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=openwrt-ui
 PKG_VERSION:=0.1.0
 PKG_RELEASE:=1
+PKG_LICENSE:=MIT
 
 include $(INCLUDE_DIR)/package.mk
 
