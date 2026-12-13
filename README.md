@@ -68,16 +68,36 @@ On an image without LuCI, install them first (`apk add …` on OpenWrt 25+, `opk
 
 ## Install
 
-Requires [Bun](https://bun.sh) on your computer and SSH access to the router. Replace the address with yours:
+### From a release
+
+Every [release](../../releases) has a ready-to-install `openwrt-ui-<version>.zip`, built by GitHub Actions. You need SSH access to the router. `ssh` and `scp` come with Windows 10+, macOS and Linux.
+
+1. Download the zip from the latest release and extract it. You get a folder named `openwrt-ui`.
+2. In a terminal in the folder that contains `openwrt-ui`, copy it to the router and run the installer (replace the address with yours):
+
+   ```sh
+   scp -O -r openwrt-ui root@192.168.1.1:/tmp/
+   ssh root@192.168.1.1 "sh /tmp/openwrt-ui/install.sh && rm -rf /tmp/openwrt-ui"
+   ```
+
+   `-O` is needed because OpenWrt's SSH server (dropbear) has no SFTP. You enter the router password once per command; to skip it, add your public key under _Administration → SSH public keys_.
+
+3. Open `http://192.168.1.1/` and log in as `root` with the router password.
+
+To update, repeat the steps with a newer release.
+
+### From source
+
+Requires [Bun](https://bun.sh) on your computer:
 
 ```sh
 bun install
 bun run deploy root@192.168.1.1
 ```
 
-This builds the UI and installs it over a single SSH connection, so you enter the router password once. To skip the password entirely, add your public key under _Administration → SSH public keys_.
+This builds the UI and runs the same installer over a single SSH connection, so you enter the router password once. Running it again updates the UI.
 
-Then open `http://192.168.1.1/` and log in as `root` with the router password. Running the same command again updates the UI.
+### After installing
 
 The router address now opens OpenWrt UI. LuCI, if installed, stays available at `/cgi-bin/luci/`; its original start page is kept as `/www/luci.html`. To make LuCI the start page again, run `mv /www/luci.html /www/index.html` on the router.
 
@@ -88,7 +108,7 @@ To build an installable package instead, add the `openwrt/` directory to an Open
 | Path                                    | Purpose                                                                                               |
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `/www/ui/`                              | The static web app                                                                                    |
-| `/www/index.html`                       | Start page that redirects to `/ui/` (deploy only; LuCI's original kept as `luci.html`)                |
+| `/www/index.html`                       | Start page that redirects to `/ui/` (not by the SDK package; LuCI's original kept as `luci.html`)     |
 | `/usr/share/rpcd/acl.d/openwrt-ui.json` | rpcd permissions: `openwrt-ui-view` (read-only role) and `openwrt-ui` (changes, backups, maintenance) |
 | `/usr/libexec/rpcd/owui`                | A small shell plugin for changing the password (rpcd has no built-in call for this)                   |
 
@@ -125,7 +145,6 @@ Development against real hardware: `ROUTER=http://192.168.1.1 bun run dev` proxi
 
 ## Limitations
 
-- **Not yet tested on real OpenWrt hardware.** It was developed against the mock, which follows rpcd's documented behavior. Treat it as a preview on production routers and keep LuCI installed until you've confirmed your setup works.
 - It covers LuCI's core (`luci-mod-status`, `luci-mod-network`, `luci-mod-system`, firewall, DHCP/DNS) plus the UCI editor. It does not load LuCI add-on apps (`luci-app-*`); their settings can be edited with the UCI editor.
 - Metric history is collected while the page is open and isn't stored on the router.
 - English only.

@@ -2,9 +2,10 @@ import { expect, test } from 'bun:test';
 import { bundle } from './deploy.ts';
 import { readTar, writeTar } from './tar.ts';
 
-test('bundles the UI, the start-page redirect, the rpcd ACL and the executable plugin', () => {
+test('bundles the UI, the start-page redirect, the rpcd ACL, the executable plugin and the installer', () => {
   const entries = bundle();
   const names = entries.map((e) => e.name);
+  expect(names).toContain('install.sh');
   expect(names).toContain('www/ui/index.html');
   expect(names).toContain('www/index.html');
   expect(names).toContain('usr/share/rpcd/acl.d/openwrt-ui.json');

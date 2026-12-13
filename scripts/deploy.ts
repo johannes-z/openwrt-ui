@@ -19,19 +19,12 @@ export function bundle(root = ROOT): TarEntry[] {
     { name: 'www/index.html', data: read('openwrt/files/index.html') },
     { name: 'usr/share/rpcd/acl.d/openwrt-ui.json', data: read('openwrt/files/acl.json') },
     { name: 'usr/libexec/rpcd/owui', data: read('openwrt/files/owui'), mode: 0o755 },
+    { name: 'install.sh', data: read('openwrt/files/install.sh'), mode: 0o755 },
   ];
 }
 
-// LuCI's own /www/index.html (its redirect) is kept once as /www/luci.html before ours replaces it.
-export const REMOTE = [
-  'set -e',
-  'if [ -f /www/index.html ] && [ ! -f /www/luci.html ]; then cp /www/index.html /www/luci.html; fi',
-  'rm -rf /www/ui',
-  'mkdir -p /www/ui /usr/share/rpcd/acl.d /usr/libexec/rpcd',
-  'tar -xf - -C /',
-  '/etc/init.d/rpcd reload',
-  'echo "OpenWrt UI installed at /ui/; the router address now opens it. LuCI: /cgi-bin/luci/"',
-].join('\n');
+// Unpacks the bundle to a temporary directory and runs the same install.sh as the release zip.
+export const REMOTE = ['set -e', 'd=$(mktemp -d)', 'tar -xf - -C "$d"', 'sh "$d/install.sh"', 'rm -rf "$d"'].join('\n');
 
 if (import.meta.main) {
   const host = process.argv[2];

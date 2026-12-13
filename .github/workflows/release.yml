@@ -1,0 +1,35 @@
+# Builds the installable zip and publishes a GitHub release for every pushed tag.
+name: Release
+
+on:
+  push:
+    tags: ['*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Bun
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.6"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run test
+      - run: bun run build
+
+      - name: Package
+        run: |
+          bun scripts/package.ts release/openwrt-ui
+          cd release && zip -r -X "openwrt-ui-${GITHUB_REF_NAME}.zip" openwrt-ui
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "release/openwrt-ui-${GITHUB_REF_NAME}.zip" --title "$GITHUB_REF_NAME" --generate-notes
