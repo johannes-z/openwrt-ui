@@ -70,11 +70,21 @@ On an image without LuCI, install them first (`apk add …` on OpenWrt 25+, `opk
 
 ## Install
 
-### From a release
+Log in to the router with SSH (`ssh root@192.168.1.1`; `ssh` comes with Windows 10+, macOS and Linux) and run:
 
-Every [release](../../releases) has a ready-to-install `openwrt-ui-<version>.zip`, built by GitHub Actions. You need SSH access to the router. `ssh` and `scp` come with Windows 10+, macOS and Linux.
+```sh
+wget -qO- https://github.com/johannes-z/openwrt-ui/releases/latest/download/install.sh | sh
+```
 
-1. Download the zip from the latest release and extract it. You get a folder named `openwrt-ui`.
+Then open `http://192.168.1.1/` and log in as `root` with the router password. Run the same command again to update.
+
+The script downloads the latest [release](../../releases) and installs it. It needs internet access on the router and HTTPS support in `wget`, which current OpenWrt images include.
+
+### From a release, without internet on the router
+
+Every release also has a ready-to-install `openwrt-ui-<version>.zip`, built by GitHub Actions.
+
+1. Download the zip from the latest release on your computer and extract it. You get a folder named `openwrt-ui`.
 2. In a terminal in the folder that contains `openwrt-ui`, copy it to the router and run the installer (replace the address with yours):
 
    ```sh
@@ -113,6 +123,22 @@ To build an installable package instead, add the `openwrt/` directory to an Open
 | `/www/index.html`                       | Start page that redirects to `/ui/` (not by the SDK package; LuCI's original kept as `luci.html`)     |
 | `/usr/share/rpcd/acl.d/openwrt-ui.json` | rpcd permissions: `openwrt-ui-view` (read-only role) and `openwrt-ui` (changes, backups, maintenance) |
 | `/usr/libexec/rpcd/owui`                | A small shell plugin for changing the password (rpcd has no built-in call for this)                   |
+
+## Uninstall
+
+If you installed with the command above, the zip or `bun run deploy`, run on the router:
+
+```sh
+rm -rf /www/ui /usr/share/rpcd/acl.d/openwrt-ui.json /usr/libexec/rpcd/owui
+if [ -f /www/luci.html ]; then mv /www/luci.html /www/index.html; else rm -f /www/index.html; fi
+/etc/init.d/rpcd reload
+```
+
+The second line restores LuCI's start page, or removes the redirect if there was none. Your router settings stay untouched.
+
+Users added under _Administration → Users_ stay in `/etc/config/rpcd` without any permissions; delete them there before uninstalling if you no longer need them.
+
+If you installed the SDK package instead, remove it with `apk del openwrt-ui` (OpenWrt 25+) or `opkg remove openwrt-ui`; it never replaced the start page.
 
 ## Try it without a router
 
