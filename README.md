@@ -1,11 +1,11 @@
 # OpenWrt UI
 
+> [!NOTE]
+> This project was developed with AI coding assistants under human direction. Every change was reviewed and tested by the maintainer before release. It still comes without warranty; see [License](#license). Keep a backup of your configuration (_Backup & flash → Download backup_), keep LuCI installed until you trust it, and read the install script before running it.
+
 A small, fast web interface for OpenWrt routers. It is a static single-page app (about **70 KB gzipped**, 205 KB uncompressed in total, loaded per section on demand; LuCI installs about 2.8 MB) that talks directly to the router's existing `rpcd`/`ubus` JSON-RPC endpoint, the same backend LuCI uses. There is no server-side code to run: no Lua, no ucode, no CGI templates.
 
 ![Overview](docs/screenshots/overview.jpg)
-
-> [!NOTE]
-> **Built with AI.** Most of the code and documentation was written with an AI coding assistant (Claude) and reviewed and tested by a human, including on a real router. It can still contain mistakes. Keep a backup of your configuration (_Backup & flash → Download backup_), keep LuCI installed until you trust it, and read the install script before running it.
 
 ## Features
 
