@@ -4,6 +4,9 @@ A small, fast web interface for OpenWrt routers. It is a static single-page app 
 
 ![Overview](docs/screenshots/overview.jpg)
 
+> [!NOTE]
+> **Built with AI.** Most of the code and documentation was written with an AI coding assistant (Claude) and reviewed and tested by a human, including on a real router. It can still contain mistakes. Keep a backup of your configuration (_Backup & flash → Download backup_), keep LuCI installed until you trust it, and read the install script before running it.
+
 ## Features
 
 **Status**
