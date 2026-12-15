@@ -12,7 +12,10 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      # git-cliff needs the full history and all tags to find the commits of this release.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # Canary, as in development: bun's built-in fmt and lint are not confirmed in a stable release yet.
       - name: Install Bun
@@ -34,10 +37,14 @@ jobs:
           tar -czf openwrt-ui.tar.gz openwrt-ui
           cp ../openwrt/online-install.sh install.sh
 
+      # GitHub's generated notes only list pull requests; commits go straight to main, so they would be empty.
+      - name: Release notes
+        run: bunx git-cliff --current --strip header --output release/notes.md
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd release
           gh release create "$GITHUB_REF_NAME" "openwrt-ui-${GITHUB_REF_NAME}.zip" openwrt-ui.tar.gz install.sh \
-            --title "$GITHUB_REF_NAME" --generate-notes
+            --title "$GITHUB_REF_NAME" --notes-file notes.md

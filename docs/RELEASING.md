@@ -1,13 +1,13 @@
 # Releasing
 
-Releases are made by pushing a Git tag; there are no scheduled or nightly builds. `bun run release` (bumpp) bumps both versions, commits, tags and pushes in one step. By hand:
+Releases are made by pushing a Git tag; there are no scheduled or nightly builds. `bun run release` (bumpp, configured in `bump.config.ts`) bumps both versions, regenerates [CHANGELOG.md](../CHANGELOG.md) from the Conventional Commits with git-cliff (`cliff.toml`), commits, tags and pushes in one step. By hand, which leaves CHANGELOG.md unchanged:
 
 ```sh
 git tag v0.2.0
 git push origin v0.2.0
 ```
 
-The [release workflow](../.github/workflows/release.yml) then lints, tests and builds, packages the UI with `bun scripts/package.ts`, and publishes a GitHub release named after the tag, with generated release notes and these assets:
+The [release workflow](../.github/workflows/release.yml) then lints, tests and builds, packages the UI with `bun scripts/package.ts`, and publishes a GitHub release named after the tag, with that tag's changelog section from git-cliff as release notes and these assets:
 
 | Asset                  | Used by                                                                                                                 |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |

@@ -18,5 +18,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node", "bun"]
   },
-  "include": ["src", "mock", "scripts", "vite.config.ts"]
+  "include": ["src", "mock", "scripts", "vite.config.ts", "bump.config.ts"]
 }

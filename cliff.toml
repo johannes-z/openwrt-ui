@@ -1,0 +1,42 @@
+# https://git-cliff.org/docs/configuration
+
+[changelog]
+header = """
+# Changelog
+"""
+# Template output matches `bun fmt`, so a regenerated changelog needs no formatting pass.
+body = """
+\n{% if version %}\
+    ## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else %}\
+    ## [Unreleased]
+{% endif %}\
+{% for entry in commits | commit_groups(groups=commit_parsers_groups) %}
+    ### {{ entry.group | striptags | trim | upper_first }}
+    {% for commit in entry.commits %}
+        - {% if commit.scope %}_({{ commit.scope }})_ {% endif %}\
+            {% if commit.breaking %}[**breaking**] {% endif %}\
+            {{ commit.message | upper_first }}\
+    {% endfor %}
+{% endfor %}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+# The group's HTML comment only fixes the section order; striptags removes it from the output.
+commit_parsers = [
+  { message = "^chore: release v", skip = true },
+  { message = "^feat", group = "<!-- 0 -->Features" },
+  { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
+  { message = "^perf", group = "<!-- 2 -->Performance" },
+  { message = "^doc", group = "<!-- 3 -->Documentation" },
+  { message = "^refactor", group = "<!-- 4 -->Refactor" },
+  { message = "^test", group = "<!-- 5 -->Testing" },
+  { message = "^chore|^ci|^build", group = "<!-- 6 -->Miscellaneous" },
+  { message = "^revert", group = "<!-- 7 -->Revert" },
+]
+filter_commits = true
+topo_order_commits = true
+sort_commits = "oldest"
