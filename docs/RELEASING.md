@@ -1,6 +1,6 @@
 # Releasing
 
-Releases are made by pushing a Git tag; there are no scheduled or nightly builds. `bunx bumpp package.json openwrt/Makefile` bumps both versions, commits, tags and pushes in one step. By hand:
+Releases are made by pushing a Git tag; there are no scheduled or nightly builds. `bun run release` (bumpp) bumps both versions, commits, tags and pushes in one step. By hand:
 
 ```sh
 git tag v0.2.0
