@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.5] - 2026-12-15
+
+### Miscellaneous
+
+- _(release)_ Generate the changelog and release notes with git-cliff
+
 ## [0.2.4] - 2026-12-15
 
 ### Bug Fixes
