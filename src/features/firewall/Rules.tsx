@@ -335,11 +335,12 @@ export function TrafficRules() {
                     {
                       key: 'on',
                       label: '',
+                      class: 'fit',
                       render: (s) => (
                         <Switch label="Enabled" checked={enabled(s)} onChange={(v) => void toggle(s, v)} />
                       ),
                     },
-                    { key: 'name', label: 'Name', render: (s) => <b>{opt(s, 'name') ?? '—'}</b> },
+                    { key: 'name', label: 'Name', class: 'name-col', render: (s) => <b>{opt(s, 'name') ?? '—'}</b> },
                     {
                       key: 'desc',
                       label: 'Rule',
@@ -348,7 +349,7 @@ export function TrafficRules() {
                     {
                       key: 'act',
                       label: '',
-                      class: 'actions',
+                      class: 'actions fit',
                       render: (s) => <Actions s={s} onEdit={() => setEditing(s)} />,
                     },
                   ]}

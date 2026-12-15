@@ -566,6 +566,14 @@ td.actions {
   text-align: right;
   white-space: nowrap;
 }
+/* Fixed shares keep the columns of stacked tables (one per group) in one line. */
+.fit {
+  width: 1%;
+  white-space: nowrap;
+}
+.name-col {
+  width: 28%;
+}
 
 .modal {
   border: 1px solid var(--line);
