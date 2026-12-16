@@ -22,7 +22,7 @@ import {
   Text,
 } from '../../ui/kit';
 import { attempt } from '../../ui/toast';
-import { readVlans, vlanPorts } from './model';
+import { bridgePortCandidates, readVlans, type Vlan, vlanPorts } from './model';
 
 interface Row {
   name: string;
@@ -176,13 +176,41 @@ export function Devices() {
   );
 }
 
-const FLAGS: [string, string][] = [
-  ['', '—'],
-  ['u', 'untagged'],
-  ['u*', 'untagged, PVID'],
-  ['t', 'tagged'],
-  ['t*', 'tagged, PVID'],
-];
+const MEMBERSHIP = { '': 'not a member', u: 'untagged', t: 'tagged' } as const;
+const NEXT_MEMBERSHIP = { '': 'u', u: 't', t: '' } as const;
+
+function VlanCell(props: { port: string; vlan: string; flag: string; onChange: (flag: string) => void }) {
+  const mem = props.flag.startsWith('t') ? 't' : props.flag.startsWith('u') ? 'u' : '';
+  const pvid = props.flag.endsWith('*');
+  return (
+    <div class="vcell">
+      <button
+        type="button"
+        class="mem"
+        data-v={mem}
+        title={MEMBERSHIP[mem]}
+        aria-label={`${props.port}, VLAN ${props.vlan}: ${MEMBERSHIP[mem]}`}
+        onClick={() => {
+          const next = NEXT_MEMBERSHIP[mem];
+          props.onChange(next && pvid ? `${next}*` : next);
+        }}
+      >
+        {mem ? mem.toUpperCase() : '–'}
+      </button>
+      <button
+        type="button"
+        class="pvid"
+        aria-pressed={pvid}
+        disabled={!mem}
+        title="PVID"
+        aria-label={`PVID for ${props.port}: VLAN ${props.vlan}`}
+        onClick={() => props.onChange(pvid ? mem : `${mem}*`)}
+      >
+        P
+      </button>
+    </div>
+  );
+}
 
 function DeviceEditor(props: { row?: Row; type?: string; network: Section[]; ports: string[]; onClose: () => void }) {
   const cfgSec = props.row?.cfg;
@@ -198,7 +226,10 @@ function DeviceEditor(props: { row?: Row; type?: string; network: Section[]; por
   const originalVlans = readVlans(props.network, d.str('name'));
   const [vlans, setVlans] = useState(originalVlans);
   const isNew = !props.row;
-  const candidatePorts = props.ports.filter((p) => p !== name);
+  const candidatePorts = bridgePortCandidates(props.network, props.ports, name, d.arr('ports'));
+
+  const vidInvalid = (v: Vlan) =>
+    !(Number(v.vlan) >= 1 && Number(v.vlan) <= 4094) || vlans.filter((x) => x.vlan === v.vlan).length > 1;
 
   const errors = {
     name:
@@ -275,6 +306,9 @@ function DeviceEditor(props: { row?: Row; type?: string; network: Section[]; por
         <div class="field">
           <label>Bridge ports</label>
           <div class="row">
+            {candidatePorts.length === 0 && (
+              <span class="muted small">No free ports: each one is in another bridge or used by an interface.</span>
+            )}
             {candidatePorts.map((p) => (
               <label class="check" key={p}>
                 <input
@@ -312,64 +346,78 @@ function DeviceEditor(props: { row?: Row; type?: string; network: Section[]; por
             onChange={(v) => d.setFlag('igmp_snooping', v)}
           />
           <h2 style={{ margin: '18px 0 8px' }}>VLAN filtering</h2>
-          <p class="muted small">
-            Assign bridge ports to VLANs. Adding VLANs enables filtering; interfaces then use devices like{' '}
-            <code>{name}.10</code>.
-          </p>
-          <ErrorBox error={errors.vlans || undefined} />
-          {vlans.length > 0 && (
-            <div class="table-wrap">
-              <table class="vlan">
-                <thead>
-                  <tr>
-                    <th>VLAN ID</th>
-                    {d.arr('ports').map((p) => (
-                      <th key={p}>{p}</th>
-                    ))}
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {vlans.map((v, i) => (
-                    <tr key={v.section ?? `new-${i}`}>
-                      <td>
-                        <input
-                          style={{ width: '70px' }}
-                          value={v.vlan}
-                          onInput={(e) => {
-                            const val = e.currentTarget.value;
-                            setVlans((vs) => vs.map((x, j) => (j === i ? { ...x, vlan: val } : x)));
-                          }}
-                        />
-                      </td>
+          {vlans.length > 0 ? (
+            <>
+              <p class="muted small">
+                <span class="vlan-chip u">U</span> untagged · <span class="vlan-chip t">T</span> tagged ·{' '}
+                <span class="vlan-chip p">P</span> PVID: the VLAN for untagged incoming traffic, one per port. Click a
+                cell to cycle. Interfaces use devices like <code>{name}.10</code>.
+              </p>
+              <div class="table-wrap">
+                <table class="vlan">
+                  <thead>
+                    <tr>
+                      <th scope="col">VLAN ID</th>
                       {d.arr('ports').map((p) => (
-                        <td key={p}>
-                          <select
-                            value={v.ports[p] ?? ''}
-                            onChange={(e) => setFlag(i, p, e.currentTarget.value)}
-                            aria-label={`VLAN ${v.vlan} on ${p}`}
-                          >
-                            {FLAGS.map(([f, l]) => (
-                              <option key={f} value={f}>
-                                {l}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
+                        <th scope="col" key={p} title={p}>
+                          {p}
+                        </th>
                       ))}
-                      <td>
-                        <Button small kind="danger" onClick={() => setVlans((vs) => vs.filter((_, j) => j !== i))}>
-                          Remove
-                        </Button>
-                      </td>
+                      <th />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {vlans.map((v, i) => (
+                      <tr key={v.section ?? `new-${i}`}>
+                        <td>
+                          <input
+                            class="vid"
+                            inputMode="numeric"
+                            aria-label="VLAN ID"
+                            aria-invalid={vidInvalid(v)}
+                            value={v.vlan}
+                            onInput={(e) => {
+                              const val = e.currentTarget.value;
+                              setVlans((vs) => vs.map((x, j) => (j === i ? { ...x, vlan: val } : x)));
+                            }}
+                          />
+                        </td>
+                        {d.arr('ports').map((p) => (
+                          <td key={p}>
+                            <VlanCell
+                              port={p}
+                              vlan={v.vlan}
+                              flag={v.ports[p] ?? ''}
+                              onChange={(f) => setFlag(i, p, f)}
+                            />
+                          </td>
+                        ))}
+                        <td>
+                          <Button
+                            small
+                            kind="ghost"
+                            aria-label={`Remove VLAN ${v.vlan}`}
+                            title="Remove VLAN"
+                            onClick={() => setVlans((vs) => vs.filter((_, j) => j !== i))}
+                          >
+                            ✕
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <ErrorBox error={errors.vlans || undefined} />
+            </>
+          ) : (
+            <p class="muted small">
+              No VLANs: filtering is off and all ports share one untagged network. Adding a VLAN enables filtering.
+            </p>
           )}
           <Button
             small
+            class="vlan-add"
             onClick={() =>
               setVlans((vs) => [
                 ...vs,

@@ -802,12 +802,95 @@ pre.output {
 .sentence {
   line-height: 1.8;
 }
-.vlan td {
-  padding: 4px;
-}
-.vlan select {
-  padding: 3px;
+table.vlan {
   width: auto;
+}
+.vlan th,
+.vlan td {
+  padding: 4px 5px;
+  text-align: center;
+}
+.vlan th:first-child,
+.vlan td:first-child {
+  text-align: left;
+}
+.vlan th {
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vlan .vid {
+  width: 64px;
+  padding: 3px 6px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.vlan .vid[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+.vcell {
+  display: inline-flex;
+  gap: 2px;
+}
+.vlan .mem,
+.vlan .pvid,
+.vlan-chip {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  height: 24px;
+  min-width: 24px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+}
+.vlan .mem,
+.vlan .pvid {
+  cursor: pointer;
+}
+.vlan .mem {
+  width: 28px;
+  border: 1px dashed var(--line);
+}
+.vlan .mem[data-v='u'],
+.vlan-chip.u {
+  border: 1px solid transparent;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.vlan .mem[data-v='t'],
+.vlan-chip.t {
+  border: 1px solid transparent;
+  background: var(--info-bg);
+  color: var(--info);
+}
+.vlan .pvid[aria-pressed='true'],
+.vlan-chip.p {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.vlan .pvid:disabled {
+  visibility: hidden;
+}
+.vlan .mem:hover,
+.vlan .pvid:hover:not([aria-pressed='true']) {
+  border-color: var(--accent);
+}
+.vlan button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.vlan-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  min-width: 18px;
+}
+.vlan-add {
+  margin-top: 8px;
 }
 .signal {
   display: inline-flex;

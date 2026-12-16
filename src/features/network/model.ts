@@ -47,6 +47,18 @@ export function readVlans(network: Section[], bridge: string): Vlan[] {
     });
 }
 
+// A device joins one bridge only, a bridged port's own interface gets no traffic, own VLANs would loop; selected stay removable.
+export function bridgePortCandidates(network: Section[], devices: string[], bridge: string, selected: string[]) {
+  const claimed = new Set([
+    ...network
+      .filter((s) => s['.type'] === 'device' && opt(s, 'type') === 'bridge' && opt(s, 'name') !== bridge)
+      .flatMap((s) => list(s, 'ports')),
+    ...network.filter((s) => s['.type'] === 'interface').map((s) => opt(s, 'device')),
+  ]);
+  const usable = devices.filter((d) => d !== bridge && !d.startsWith(`${bridge}.`) && !claimed.has(d));
+  return [...new Set([...usable, ...selected])];
+}
+
 export function vlanPorts(v: Vlan): string[] {
   return Object.entries(v.ports)
     .filter(([, f]) => f)
