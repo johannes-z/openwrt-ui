@@ -59,6 +59,7 @@ export interface Board {
   system: string;
   kernel: string;
   board_name: string;
+  rootfs_type?: string;
   release: { distribution: string; version: string; revision: string; target: string; description: string };
 }
 

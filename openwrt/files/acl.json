@@ -29,6 +29,8 @@
         "/etc/rc.local": ["read"],
         "/etc/dropbear/authorized_keys": ["read"],
         "/lib/apk/db/installed": ["read"],
+        "/etc/apk/world": ["read"],
+        "/sys/firmware/efi": ["list"],
         "/usr/lib/opkg/status": ["read"],
         "/usr/bin/apk": ["stat"],
         "/bin/cat /proc/stat": ["exec"],

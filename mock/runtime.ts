@@ -162,6 +162,7 @@ export class Runtime {
       return [...packages]
         .map(([n, v]) => `P:${n}\nV:${v}\nA:aarch64_cortex-a53\nS:${10000 + n.length * 3137}\nT:${n} package\n`)
         .join('\n');
+    if (path === '/etc/apk/world') return `${[...packages.keys()].filter((n) => !n.startsWith('lib')).join('\n')}\n`;
     return this.files[path];
   }
 

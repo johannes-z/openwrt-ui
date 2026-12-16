@@ -74,6 +74,7 @@ export const nav: NavGroup[] = [
       { path: '/system/startup', title: 'Startup', load: () => system().then((m) => m.Startup) },
       { path: '/system/cron', title: 'Scheduled tasks', load: () => system().then((m) => m.Cron) },
       { path: '/system/maintenance', title: 'Backup & flash', load: () => system().then((m) => m.Maintenance) },
+      { path: '/system/upgrade', title: 'Firmware upgrade', load: () => system().then((m) => m.Upgrade) },
       { path: '/system/uci', title: 'UCI editor', load: () => import('../features/uci').then((m) => m.UciEditor) },
     ],
   },

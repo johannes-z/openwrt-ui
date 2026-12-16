@@ -53,6 +53,7 @@ A small, fast web interface for OpenWrt routers. It is a static single-page app 
 - Startup: enable, disable, start, stop or restart services; edit `/etc/rc.local`
 - Scheduled tasks (crontab) with validation
 - Backup download and restore, firmware upload with image verification before flashing, factory reset, reboot
+- Firmware upgrade (attended sysupgrade): checks the build server LuCI uses for newer releases, requests an image with the installed packages, verifies its checksum and flashes it. Server URL and root filesystem size are taken from `luci-app-attendedsysupgrade`/`owut` settings when present.
 - UCI editor: view and edit every option of every `/etc/config` file, for settings without a dedicated page (LEDs, mount points, add-on packages, …)
 
 **Changes work like LuCI's, with less friction.** Every edit is staged on the router, not applied. While changes are pending, a bar at the bottom of every page offers **Apply now**, **Revert** and **Review**. Review shows the pending changes as a runnable `uci` script you can also copy. Applying uses LuCI's rollback protection: if the router becomes unreachable, for example after an IP change, it rolls back automatically after 30 seconds.
@@ -179,7 +180,7 @@ Development against real hardware: `ROUTER=http://192.168.1.1 bun run dev` proxi
 - It covers LuCI's core (`luci-mod-status`, `luci-mod-network`, `luci-mod-system`, firewall, DHCP/DNS) plus the UCI editor. It does not load LuCI add-on apps (`luci-app-*`); their settings can be edited with the UCI editor.
 - Metric history is collected while the page is open and isn't stored on the router.
 - English only.
-- In the mock, flashing firmware is simulated: the image is accepted but nothing is flashed. Restoring a backup works (see above).
+- In the mock, flashing firmware is simulated: the image is accepted but nothing is flashed. Restoring a backup works (see above). Firmware upgrade requests in the mock fail at the build server, because the simulated device profile does not exist.
 
 ## License
 

@@ -1,19 +1,10 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import { call, exec, session } from '../../lib/rpc';
-import { AsyncButton, Card, Check, Modal, Page, Pre } from '../../ui/kit';
+import { AsyncButton, Card, Page } from '../../ui/kit';
 import { attempt } from '../../ui/toast';
+import { checkImage, FIRMWARE, FlashModal, type ImageCheck, upload, Waiting } from './firmware';
 
-const FIRMWARE = '/tmp/firmware.bin';
 const BACKUP = '/tmp/backup.tar.gz';
-
-async function upload(path: string, file: File) {
-  const form = new FormData();
-  form.append('sessionid', session.id);
-  form.append('filename', path);
-  form.append('filedata', file);
-  const res = await fetch('/cgi-bin/cgi-upload', { method: 'POST', body: form });
-  if (!res.ok) throw new Error(`Upload failed: HTTP ${res.status}`);
-}
 
 async function downloadBackup() {
   const res = await fetch('/cgi-bin/cgi-backup', {
@@ -31,8 +22,7 @@ async function downloadBackup() {
 
 export function Maintenance() {
   const [waiting, setWaiting] = useState<string>();
-  const [firmware, setFirmware] = useState<{ check: string; ok: boolean }>();
-  const [keep, setKeep] = useState(true);
+  const [firmware, setFirmware] = useState<ImageCheck>();
   const [fwFile, setFwFile] = useState<File>();
   const [bkFile, setBkFile] = useState<File>();
 
@@ -55,20 +45,7 @@ export function Maintenance() {
     attempt(async () => {
       if (!fwFile) return;
       await upload(FIRMWARE, fwFile);
-      const r = await exec('/sbin/sysupgrade', ['-T', FIRMWARE]);
-      setFirmware({ check: `${r.stdout}${r.stderr}`.trim() || 'Image check passed', ok: r.code === 0 });
-    });
-
-  const flash = () =>
-    attempt(async () => {
-      try {
-        await exec('/sbin/sysupgrade', keep ? [FIRMWARE] : ['-n', FIRMWARE]);
-      } catch (e) {
-        // sysupgrade kills rpcd while flashing, so only a dropped connection (fetch TypeError) means success.
-        if (!(e instanceof TypeError)) throw e;
-      }
-      setFirmware(undefined);
-      setWaiting('Flashing firmware. Do not power off the device');
+      setFirmware(await checkImage());
     });
 
   const reset = () =>
@@ -132,47 +109,8 @@ export function Maintenance() {
           </AsyncButton>
         </Card>
       </div>
-      {firmware && (
-        <Modal
-          title="Flash firmware"
-          onClose={() => setFirmware(undefined)}
-          footer={
-            <AsyncButton kind="primary" disabled={!firmware.ok} onClick={flash}>
-              Flash image
-            </AsyncButton>
-          }
-        >
-          <div class={firmware.ok ? 'note' : 'error-box'}>
-            {firmware.ok ? 'The image passed verification.' : 'The image failed verification and cannot be flashed.'}
-          </div>
-          <Pre text={firmware.check} />
-          <Check label="Keep settings" checked={keep} onChange={setKeep} />
-        </Modal>
-      )}
+      {firmware && <FlashModal check={firmware} onClose={() => setFirmware(undefined)} />}
       {waiting && <Waiting reason={waiting} />}
     </Page>
-  );
-}
-
-function Waiting(props: { reason: string }) {
-  useEffect(() => {
-    const started = Date.now();
-    const id = setInterval(() => {
-      if (Date.now() - started < 20000) return;
-      // Failed fetches are expected while the device is down; keep polling until it answers.
-      fetch(location.pathname, { cache: 'no-store' }).then(
-        (r) => r.ok && location.reload(),
-        () => undefined,
-      );
-    }, 5000);
-    return () => clearInterval(id);
-  }, []);
-  return (
-    <Modal title={props.reason} onClose={() => location.reload()}>
-      <p>Waiting for the device to come back. This page reloads automatically.</p>
-      <div class="skeleton">
-        <div />
-      </div>
-    </Modal>
   );
 }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -110,8 +111,9 @@ export function mockUbus(): Plugin {
             res.statusCode = 400;
             return res.end('filename and filedata are required');
           }
-          uploads.set(filename, Buffer.from(await file.arrayBuffer()));
-          json(res, { size: file.size, checksum: 'mock', sha256sum: 'mock' });
+          const data = Buffer.from(await file.arrayBuffer());
+          uploads.set(filename, data);
+          json(res, { size: file.size, checksum: 'mock', sha256sum: createHash('sha256').update(data).digest('hex') });
         })().catch((e: unknown) => {
           res.statusCode = 500;
           res.end(String(e));
