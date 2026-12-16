@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.1] - 2026-12-16
+
+### Bug Fixes
+
+- _(install)_ Avoid github.com and report download errors
+
 ## [0.3.0] - 2026-12-16
 
 ### Features
