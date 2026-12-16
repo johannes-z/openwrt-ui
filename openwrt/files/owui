@@ -4,7 +4,7 @@
 
 case "$1" in
 	list)
-		echo '{ "setPassword": { "username": "root", "password": "secret" }, "hashPassword": { "password": "secret" } }'
+		echo '{ "setPassword": { "username": "root", "password": "secret" }, "hashPassword": { "password": "secret" }, "wirelessStatus": {} }'
 		;;
 	call)
 		case "$2" in
@@ -37,6 +37,10 @@ case "$1" in
 					json_add_int code 1
 				fi
 				json_dump
+				;;
+			wirelessStatus)
+				# 25.12's ucode network.wireless rejects the ubus_rpc_session argument uhttpd adds (openwrt/openwrt#25315).
+				ubus call network.wireless status
 				;;
 		esac
 		;;

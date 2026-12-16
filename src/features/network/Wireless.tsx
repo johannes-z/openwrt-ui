@@ -111,7 +111,7 @@ export function Wireless() {
   const live = useData(
     async () => {
       const [status, stations, leases] = await Promise.all([
-        call<Record<string, RadioStatus>>('network.wireless', 'status'),
+        call<Record<string, RadioStatus>>('owui', 'wirelessStatus'),
         dev.stations(),
         dev.leases(),
       ]);

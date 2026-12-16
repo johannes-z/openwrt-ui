@@ -125,7 +125,7 @@ To build an installable package instead, add the `openwrt/` directory to an Open
 | `/www/ui/`                              | The static web app                                                                                    |
 | `/www/index.html`                       | Start page that redirects to `/ui/` (not by the SDK package; LuCI's original kept as `luci.html`)     |
 | `/usr/share/rpcd/acl.d/openwrt-ui.json` | rpcd permissions: `openwrt-ui-view` (read-only role) and `openwrt-ui` (changes, backups, maintenance) |
-| `/usr/libexec/rpcd/owui`                | A small shell plugin for changing the password (rpcd has no built-in call for this)                   |
+| `/usr/libexec/rpcd/owui`                | A small shell plugin for changing the password and reading Wi-Fi status (no working built-in call)    |
 
 ## Uninstall
 

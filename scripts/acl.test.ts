@@ -43,6 +43,11 @@ test('read-only role can run every command the status pages use', () => {
   expect(mayExec(VIEW, '/bin/ping', ['-4', '-c', '4', '-W', '2', 'openwrt.org'])).toBe(true);
 });
 
+test('read-only role reads radio status through the plugin, which works on 25.12', () => {
+  expect(acl['openwrt-ui-view']?.read?.ubus?.owui).toContain('wirelessStatus');
+  expect(acl['openwrt-ui-view']?.read?.ubus?.['network.wireless']).toBeUndefined();
+});
+
 test('read-only role cannot read secrets, get a shell or change anything', () => {
   expect(mayExec(VIEW, '/bin/cat', ['/etc/shadow'])).toBe(false);
   expect(mayExec(VIEW, '/bin/busybox', ['sh', '-c', 'id'])).toBe(false);

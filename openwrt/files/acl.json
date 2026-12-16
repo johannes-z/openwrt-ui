@@ -15,7 +15,7 @@
         "system": ["board", "info"],
         "network.interface": ["dump"],
         "network.device": ["status"],
-        "network.wireless": ["status"],
+        "owui": ["wirelessStatus"],
         "iwinfo": ["devices", "info", "assoclist", "scan"],
         "dhcp": ["ipv6leases"],
         "rc": ["list"],

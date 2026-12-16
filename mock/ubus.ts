@@ -224,7 +224,6 @@ const handlers: Record<string, Handler> = {
 
   'network.interface.dump': (_, { rt }) => rt.interfaceDump(),
   'network.device.status': (_, { rt }) => rt.deviceStatus(),
-  'network.wireless.status': (_, { rt }) => rt.wirelessStatus(),
 
   'iwinfo.devices': (_, { rt }) => rt.iwinfoDevices(),
   'iwinfo.info': (a, { rt }) =>
@@ -312,6 +311,7 @@ const handlers: Record<string, Handler> = {
   'session.access': (a, ctx) => ({
     access: !(str(a.scope) === 'ubus' && isWrite(str(a.object), str(a.function), {})) || sessionCanWrite(ctx.sid),
   }),
+  'owui.wirelessStatus': (_, { rt }) => rt.wirelessStatus(),
   'owui.hashPassword': (a) => ({ code: 0, hash: mockHash(str(a.password)) }),
   'owui.setPassword': (a, { rt }) => {
     if (str(a.username) !== 'root') throw new UbusError(NOT_FOUND);

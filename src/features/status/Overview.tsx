@@ -23,7 +23,7 @@ export function Overview() {
         dev.interfaces(),
         dev.leases(),
         dev.stations(),
-        call<Record<string, Radio>>('network.wireless', 'status'),
+        call<Record<string, Radio>>('owui', 'wirelessStatus'),
         uci.load('network'),
         uci.load('firewall'),
       ]);
