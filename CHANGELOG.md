@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0] - 2026-12-16
+
+### Features
+
+- _(software)_ Show whether a package command is running, finished or failed
+
 ## [0.3.1] - 2026-12-16
 
 ### Bug Fixes
