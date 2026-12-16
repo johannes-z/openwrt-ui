@@ -13,6 +13,6 @@ The [release workflow](../.github/workflows/release.yml) then lints, tests and b
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `openwrt-ui-<tag>.zip` | Manual installation: the router file layout (`www/`, `usr/`) and `install.sh`, the installer `bun run deploy` also runs |
 | `openwrt-ui.tar.gz`    | The one-line installer; same content as the zip, in a format the router can unpack                                      |
-| `install.sh`           | The one-line installer itself (`openwrt/online-install.sh`)                                                             |
+| `install.sh`           | `openwrt/online-install.sh`, for the older one-liner that fetched it from github.com                                    |
 
-The last two keep fixed names, so `releases/latest/download/…` always points to the newest release.
+The last two keep fixed names: the installer finds `openwrt-ui.tar.gz` by name in the latest release, and `releases/latest/download/install.sh` stays valid. The README's one-liner runs `online-install.sh` from `main` through raw.githubusercontent.com, because github.com itself is unreachable from some networks; keep `main`'s installer compatible with the latest release's archive layout.

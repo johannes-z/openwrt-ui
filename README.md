@@ -76,7 +76,7 @@ On an image without LuCI, install them first (`apk add …` on OpenWrt 25+, `opk
 Log in to the router with SSH (`ssh root@192.168.1.1`; `ssh` comes with Windows 10+, macOS and Linux) and run:
 
 ```sh
-wget -qO- https://github.com/johannes-z/openwrt-ui/releases/latest/download/install.sh | sh
+wget -O- https://raw.githubusercontent.com/johannes-z/openwrt-ui/main/openwrt/online-install.sh | sh
 ```
 
 Then open `http://192.168.1.1/` and log in as `root` with the router password. Run the same command again to update.

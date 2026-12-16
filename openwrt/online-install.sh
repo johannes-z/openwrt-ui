@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs or updates OpenWrt UI from the latest GitHub release; published as the release asset install.sh.
+# Installs or updates OpenWrt UI from the latest GitHub release; the README's one-liner runs it from main.
 set -e
 repo=johannes-z/openwrt-ui
 asset=openwrt-ui.tar.gz
@@ -25,12 +25,14 @@ bar() {
 
 # The API gives the tag and asset size, so the bar has a total and the download matches the shown version.
 # GitHub's API rejects requests without a User-Agent.
-wget -q -U openwrt-ui-installer -O "$tmp/release.json" "https://api.github.com/repos/$repo/releases/latest" ||
-  fail "could not read the latest release from api.github.com (no internet, or GitHub's rate limit of 60 requests per hour)"
-tag=$(jsonfilter -i "$tmp/release.json" -e '@.tag_name')
-url=$(jsonfilter -i "$tmp/release.json" -e "@.assets[@.name=\"$asset\"].browser_download_url") ||
+wget -U openwrt-ui-installer -O "$tmp/release.json" "https://api.github.com/repos/$repo/releases/latest" 2>"$tmp/wget.log" ||
+  fail "could not read the latest release from api.github.com: $(tail -n 1 "$tmp/wget.log")"
+tag=$(jsonfilter -i "$tmp/release.json" -e '@.tag_name') || fail "api.github.com returned no release"
+# The API asset URL redirects straight to release-assets.githubusercontent.com; github.com is unreachable from some networks.
+url=$(jsonfilter -i "$tmp/release.json" -e "@.assets[@.name=\"$asset\"].url") ||
   fail "release $tag has no $asset"
-size=$(jsonfilter -i "$tmp/release.json" -e "@.assets[@.name=\"$asset\"].size")
+size=$(jsonfilter -i "$tmp/release.json" -e "@.assets[@.name=\"$asset\"].size") ||
+  fail "release $tag lists no size for $asset"
 
 if [ -d /www/ui ]; then action=Updating; else action=Installing; fi
 printf '%s OpenWrt UI %s%s%s\n' "$action" "$bold" "$tag" "$reset"
@@ -38,15 +40,16 @@ printf '%s OpenWrt UI %s%s%s\n' "$action" "$bold" "$tag" "$reset"
 step "Downloading $asset ($(((size + 1023) / 1024)) KB)"
 # OpenWrt ships wget (uclient-fetch) with HTTPS, but neither curl nor unzip, hence a .tar.gz.
 : >"$tmp/$asset"
-wget -qO "$tmp/$asset" "$url" &
+wget -U openwrt-ui-installer --header 'Accept: application/octet-stream' -O "$tmp/$asset" "$url" 2>"$tmp/wget.log" &
 pid=$!
 if [ -t 1 ]; then
   while kill -0 "$pid" 2>/dev/null; do
     bar "$(wc -c <"$tmp/$asset")" "$size"
-    sleep 0.1
+    # OpenWrt's busybox sleep takes whole seconds only.
+    sleep 1
   done
 fi
-wait "$pid" || fail "download of $url failed"
+wait "$pid" || fail "download of $url failed: $(tail -n 1 "$tmp/wget.log")"
 if [ -t 1 ]; then
   bar "$size" "$size"
   echo
