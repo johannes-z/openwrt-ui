@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.6] - 2026-12-16
+
+### Features
+
+- _(firewall)_ Warn about traffic rules that can never match
+- _(network)_ Redesign the bridge VLAN matrix and offer only usable bridge ports
+
+### Bug Fixes
+
+- _(ui)_ Keep grid columns inside narrow cards
+
 ## [0.2.5] - 2026-12-15
 
 ### Miscellaneous
