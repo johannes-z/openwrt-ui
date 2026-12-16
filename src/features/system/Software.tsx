@@ -1,14 +1,24 @@
 import { useState } from 'preact/hooks';
 import { bytes } from '../../lib/format';
 import { useData } from '../../lib/hooks';
-import { call, exec, readFile, RpcError, UBUS_NOT_FOUND } from '../../lib/rpc';
+import { call, errorText, exec, readFile, RpcError, UBUS_NOT_FOUND } from '../../lib/rpc';
 import { AsyncButton, Badge, Card, ErrorBox, Loading, Modal, Page, Pre, Search, Table } from '../../ui/kit';
-import { attempt } from '../../ui/toast';
 
 interface Pkg {
   name: string;
   version: string;
   size?: number;
+}
+
+type Run = { title: string; command: string } & (
+  { state: 'running' } | { state: 'done'; code: number; output: string } | { state: 'failed'; error: string }
+);
+
+function RunStatus(props: { run: Run }) {
+  const r = props.run;
+  if (r.state === 'running') return <Badge tone="info">Running…</Badge>;
+  if (r.state === 'failed') return <Badge tone="bad">Failed</Badge>;
+  return r.code ? <Badge tone="bad">Failed, exit code {r.code}</Badge> : <Badge tone="ok">Finished</Badge>;
 }
 
 interface Manager {
@@ -78,20 +88,22 @@ export function Software() {
   });
   const [q, setQ] = useState('');
   const [install, setInstall] = useState('');
-  const [output, setOutput] = useState<{ title: string; text: string }>();
+  const [current, setCurrent] = useState<Run>();
   const pm = data.data?.pm;
 
-  const run = (title: string, args: string[]) =>
-    attempt(async () => {
-      if (!pm) return;
-      setOutput({ title, text: `$ ${pm.name} ${args.join(' ')}\n…` });
+  // Failures are shown in the open dialog, where the user is looking, instead of a toast.
+  const run = async (title: string, args: string[]) => {
+    if (!pm) return;
+    const command = `$ ${pm.name} ${args.join(' ')}`;
+    setCurrent({ title, command, state: 'running' });
+    try {
       const r = await exec(pm.bin, args);
-      setOutput({
-        title,
-        text: `$ ${pm.name} ${args.join(' ')}\n${r.stdout}${r.stderr}${r.code ? `\n(exit code ${r.code})` : ''}`,
-      });
+      setCurrent({ title, command, state: 'done', code: r.code, output: r.stdout + r.stderr });
       data.reload();
-    });
+    } catch (e) {
+      setCurrent({ title, command, state: 'failed', error: errorText(e) });
+    }
+  };
   const names = install.split(/[\s,]+/).filter(Boolean);
   const rows = (data.data?.pkgs ?? []).filter((p) => !q || p.name.includes(q.toLowerCase()));
 
@@ -175,9 +187,13 @@ export function Software() {
           />
         )}
       </Card>
-      {output && (
-        <Modal title={output.title} wide onClose={() => setOutput(undefined)}>
-          <Pre text={output.text} />
+      {current && (
+        <Modal title={current.title} wide onClose={() => setCurrent(undefined)} footer={<RunStatus run={current} />}>
+          <Pre
+            text={`${current.command}\n${
+              current.state === 'done' ? current.output : current.state === 'failed' ? current.error : ''
+            }`}
+          />
         </Modal>
       )}
     </Page>
