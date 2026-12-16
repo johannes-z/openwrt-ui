@@ -43,6 +43,14 @@ test('read-only role can run every command the status pages use', () => {
   expect(mayExec(VIEW, '/bin/ping', ['-4', '-c', '4', '-W', '2', 'openwrt.org'])).toBe(true);
 });
 
+// rpcd's file.stat and file.list check a path's "list" permission; there is no "stat" permission.
+test('every path the pages stat is granted with the permission rpcd checks', () => {
+  const view = Object.fromEntries(fileEntries(VIEW));
+  expect(view['/usr/bin/apk']).toContain('list');
+  expect(view['/sys/firmware/efi']).toContain('list');
+  expect(fileEntries(ADMIN).filter(([, perms]) => perms.includes('stat'))).toEqual([]);
+});
+
 test('read-only role reads radio status through the plugin, which works on 25.12', () => {
   expect(acl['openwrt-ui-view']?.read?.ubus?.owui).toContain('wirelessStatus');
   expect(acl['openwrt-ui-view']?.read?.ubus?.['network.wireless']).toBeUndefined();

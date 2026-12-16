@@ -32,7 +32,7 @@
         "/etc/apk/world": ["read"],
         "/sys/firmware/efi": ["list"],
         "/usr/lib/opkg/status": ["read"],
-        "/usr/bin/apk": ["stat"],
+        "/usr/bin/apk": ["list"],
         "/bin/cat /proc/stat": ["exec"],
         "/bin/cat /proc/net/arp": ["exec"],
         "/bin/cat /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max": ["exec"],
