@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0] - 2026-12-16
+
+### Features
+
+- _(system)_ Add attended sysupgrade firmware upgrade page
+
+### Bug Fixes
+
+- _(wireless)_ Read radio status through the owui plugin on OpenWrt 25.12
+- _(acl)_ Grant list instead of stat on /usr/bin/apk
+
 ## [0.4.0] - 2026-12-16
 
 ### Features
