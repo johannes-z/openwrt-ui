@@ -1,6 +1,6 @@
-import { inSubnet, intToIp4, ip4ToInt, subnet } from '../../lib/net';
+import { inSubnet, intToIp4, ip4ToInt, normMac, parseCidr4, subnet } from '../../lib/net';
 import { ifaceCidr, sortedInterfaces, zoneOfIp } from '../../lib/order';
-import { list, opt, type Section } from '../../lib/uci';
+import { list, opt, options, type Section } from '../../lib/uci';
 import { zones } from '../../lib/zones';
 
 export const POLICIES: [string, string][] = [
@@ -77,6 +77,149 @@ export function describeForward(s: Section): string {
 }
 
 export const enabled = (s: Section) => opt(s, 'enabled') !== '0';
+
+const TERMINAL = ['ACCEPT', 'REJECT', 'DROP'];
+// A covering rule may only use these options; anything else (time limits, ipsets, marks, …) narrows it in ways not modelled.
+const MODELLED = new Set([
+  'name',
+  'enabled',
+  'target',
+  'src',
+  'dest',
+  'family',
+  'proto',
+  'icmp_type',
+  'src_ip',
+  'dest_ip',
+  'src_mac',
+  'src_port',
+  'dest_port',
+  'log',
+  'log_limit',
+  'counter',
+]);
+
+const terminal = (s: Section) => TERMINAL.includes((opt(s, 'target') ?? '').toUpperCase());
+
+// fw4's chain for a rule; the zone-independent chains ('*' or no zone) run before the jumps into per-zone chains.
+function placement(s: Section) {
+  const src = opt(s, 'src') ?? '';
+  const dest = opt(s, 'dest') ?? '';
+  if (src) {
+    const hook = dest ? 'forward' : 'input';
+    return { src, dest, hook, chain: src === '*' ? hook : `${hook}_${src}`, base: src === '*' };
+  }
+  const base = dest === '' || dest === '*';
+  return { src, dest, hook: 'output', chain: base ? 'output' : `output_${dest}`, base };
+}
+
+const zoneCovers = (a: string, b: string) => a === b || (a === '*' && b !== '');
+
+function family(s: Section): 0 | 4 | 6 {
+  const f = opt(s, 'family');
+  if (f === 'ipv4') return 4;
+  if (f === 'ipv6') return 6;
+  // fw4 infers the family from the addresses.
+  const addrs = [...list(s, 'src_ip'), ...list(s, 'dest_ip')].map((a) => a.replace(/^!/, ''));
+  if (addrs.some((a) => parseCidr4(a))) return 4;
+  if (addrs.some((a) => a.includes(':'))) return 6;
+  return 0;
+}
+
+// fw4's default protocol is TCP plus UDP; 'all' stands for any protocol.
+function protocols(s: Section): string[] {
+  const p = list(s, 'proto').map((x) => x.toLowerCase());
+  if (!p.length || p.includes('tcpudp')) return [...p.filter((x) => x !== 'tcpudp'), 'tcp', 'udp'];
+  return p.includes('all') || p.includes('any') ? ['all'] : p;
+}
+
+function addressContains(outer: string, inner: string) {
+  if (outer.startsWith('!') || inner.startsWith('!')) return false;
+  const o = parseCidr4(outer);
+  const i = parseCidr4(inner);
+  if (!o || !i) return outer.toLowerCase() === inner.toLowerCase();
+  const on = subnet(o.ip, o.prefix);
+  const inn = subnet(i.ip, i.prefix);
+  return on !== undefined && inn !== undefined && on.network <= inn.network && inn.broadcast <= on.broadcast;
+}
+
+function portRanges(s: Section, key: string): [number, number][] | undefined {
+  const out: [number, number][] = [];
+  for (const v of list(s, key).flatMap((x) => x.split(','))) {
+    const m = /^(\d+)(?:[-:](\d+))?$/.exec(v);
+    if (!m) return undefined;
+    out.push([Number(m[1]), Number(m[2] ?? m[1])]);
+  }
+  return out;
+}
+
+// Empty means "any"; every value of `b` must lie inside a value of `a`.
+function valuesCover(a: string[], b: string[], contains: (outer: string, inner: string) => boolean) {
+  return !a.length || (b.length > 0 && b.every((x) => a.some((y) => contains(y, x))));
+}
+
+function portsCover(a: Section, b: Section, key: string) {
+  const ra = portRanges(a, key);
+  const rb = portRanges(b, key);
+  if (!ra || !rb) return false;
+  return !ra.length || (rb.length > 0 && rb.every(([lo, hi]) => ra.some(([alo, ahi]) => alo <= lo && hi <= ahi)));
+}
+
+// Whether `a` matches every packet `b` matches, on the options both rules can carry.
+function matchCovers(a: Section, b: Section) {
+  const fa = family(a);
+  const pa = protocols(a);
+  const pb = protocols(b);
+  return (
+    Object.keys(options(a)).every((k) => MODELLED.has(k)) &&
+    (fa === 0 || fa === family(b)) &&
+    (pa.includes('all') || (!pb.includes('all') && pb.every((p) => pa.includes(p)))) &&
+    valuesCover(list(a, 'icmp_type'), list(b, 'icmp_type'), (x, y) => x === y) &&
+    valuesCover(list(a, 'src_ip'), list(b, 'src_ip'), addressContains) &&
+    valuesCover(list(a, 'dest_ip'), list(b, 'dest_ip'), addressContains) &&
+    valuesCover(list(a, 'src_mac'), list(b, 'src_mac'), (x, y) => normMac(x) === normMac(y)) &&
+    portsCover(a, b, 'src_port') &&
+    portsCover(a, b, 'dest_port')
+  );
+}
+
+// For each rule that can never take effect, the enabled rule fw4 evaluates earlier that already decides all its traffic.
+export function shadowedRules(firewall: Section[]): Map<string, Section> {
+  const rules = firewall.filter((s) => s['.type'] === 'rule' && terminal(s));
+  const out = new Map<string, Section>();
+  rules.forEach((b, ib) => {
+    const pb = placement(b);
+    const by = rules.find((a, ia) => {
+      if (a === b || !enabled(a)) return false;
+      const pa = placement(a);
+      const first = pa.chain === pb.chain ? ia < ib : pa.base && !pb.base;
+      return (
+        first &&
+        pa.hook === pb.hook &&
+        zoneCovers(pa.src, pb.src) &&
+        (zoneCovers(pa.dest, pb.dest) || (pa.hook === 'output' && pa.dest === '')) &&
+        matchCovers(a, b)
+      );
+    });
+    if (by) out.set(b['.name'], by);
+  });
+  return out;
+}
+
+const endpoint = (z: string) => (z === '*' ? 'any zone' : z || 'this router');
+
+// The explanation shown under a rule that `shadowedRules` found unreachable.
+export function describeShadow(rule: Section, by: Section): string {
+  const name = `"${opt(by, 'name') ?? by['.name']}"`;
+  const verb = VERBS[(opt(by, 'target') ?? '').toUpperCase()] ?? opt(by, 'target') ?? '';
+  const pr = placement(rule);
+  const pb = placement(by);
+  if (pr.src !== pb.src || pr.dest !== pb.dest)
+    return `Never matches: ${name} (${verb}, ${endpoint(pb.src)} → ${endpoint(pb.dest)}) is checked first and catches all of this traffic. Narrow ${name}, or delete this rule.`;
+  if (opt(rule, 'target')?.toUpperCase() === opt(by, 'target')?.toUpperCase())
+    return `Redundant: ${name} above (${verb}) already does the same for all of this traffic. Delete this rule, or narrow ${name}.`;
+  return `Never matches: ${name} above (${verb}) catches all of this traffic first. Move this rule above it, narrow ${name}, or delete this rule.`;
+}
 
 export interface RuleGroup {
   key: string;

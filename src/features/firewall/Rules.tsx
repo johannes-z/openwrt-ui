@@ -9,6 +9,7 @@ import * as uci from '../../lib/uci';
 import { list, opt, options, type Section } from '../../lib/uci';
 import {
   AsyncButton,
+  Badge,
   Button,
   Card,
   Check,
@@ -28,7 +29,17 @@ import {
 import { attempt } from '../../ui/toast';
 import { ZoneBadge } from '../../ui/ZoneBadge';
 import { ZonePicker } from '../../ui/ZonePicker';
-import { describeForward, describeRule, enabled, groupForwards, groupRules, PROTOCOLS, reorderedPrefix } from './model';
+import {
+  describeForward,
+  describeRule,
+  describeShadow,
+  enabled,
+  groupForwards,
+  groupRules,
+  PROTOCOLS,
+  reorderedPrefix,
+  shadowedRules,
+} from './model';
 
 type Kind = 'redirect' | 'rule' | 'nat';
 
@@ -277,6 +288,7 @@ export function TrafficRules() {
   const zone = useRoute().params.get('zone') ?? '';
   const [q, setQ] = useState('');
   const groups = groupRules(items, zoneRank(network, fw)).filter((g) => !zone || g.src === zone || g.dest === zone);
+  const shadows = shadowedRules(fw);
   const matches = (s: Section) =>
     !q || `${opt(s, 'name') ?? ''} ${describeRule(s)}`.toLowerCase().includes(q.toLowerCase());
 
@@ -316,6 +328,7 @@ export function TrafficRules() {
           {groups.map((g) => {
             const rows = g.rules.filter(matches);
             if (!rows.length) return null;
+            const unreachable = g.rules.filter((r) => enabled(r) && shadows.has(r['.name'])).length;
             return (
               <Card
                 key={g.key}
@@ -323,6 +336,7 @@ export function TrafficRules() {
                   <span class="row">
                     <Endpoint zone={g.src} /> → <Endpoint zone={g.dest} />
                     <span class="muted small">{plural(g.rules.filter(enabled).length, 'active rule')}</span>
+                    {unreachable > 0 && <Badge tone="warn">{unreachable} never match</Badge>}
                   </span>
                 }
               >
@@ -340,11 +354,33 @@ export function TrafficRules() {
                         <Switch label="Enabled" checked={enabled(s)} onChange={(v) => void toggle(s, v)} />
                       ),
                     },
-                    { key: 'name', label: 'Name', class: 'name-col', render: (s) => <b>{opt(s, 'name') ?? '—'}</b> },
+                    {
+                      key: 'name',
+                      label: 'Name',
+                      class: 'name-col',
+                      render: (s) => (
+                        <b>
+                          {shadows.has(s['.name']) && (
+                            <span class="warn-glyph" aria-hidden="true">
+                              ⚠{'\uFE0E'}
+                            </span>
+                          )}
+                          {opt(s, 'name') ?? '—'}
+                        </b>
+                      ),
+                    },
                     {
                       key: 'desc',
                       label: 'Rule',
-                      render: (s) => <span class="sentence">{describeRule(s, false)}</span>,
+                      render: (s) => {
+                        const by = shadows.get(s['.name']);
+                        return (
+                          <>
+                            <span class="sentence">{describeRule(s, false)}</span>
+                            {by && <span class="shadow-note">{describeShadow(s, by)}</span>}
+                          </>
+                        );
+                      },
                     },
                     {
                       key: 'act',

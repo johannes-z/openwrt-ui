@@ -574,6 +574,17 @@ td.actions {
 .name-col {
   width: 28%;
 }
+.warn-glyph {
+  color: var(--warn);
+  margin-right: 4px;
+}
+.shadow-note {
+  display: block;
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.4;
+  margin-top: 2px;
+}
 
 .modal {
   border: 1px solid var(--line);

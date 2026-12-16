@@ -4,10 +4,12 @@ import {
   anyZoneRules,
   describeForward,
   describeRule,
+  describeShadow,
   groupForwards,
   groupRules,
   reach,
   reorderedPrefix,
+  shadowedRules,
 } from './model';
 
 test('describes port forwards, including redirects to the router itself', () => {
@@ -151,4 +153,59 @@ test('moves a rule to the drop target among its siblings and returns only the ch
   expect(reorderedPrefix(all, group, d, b)).toEqual(['z', 'a', 'x', 'd', 'b', 'c']);
   expect(reorderedPrefix(all, group, a, c)).toEqual(['z', 'b', 'x', 'c', 'a']);
   expect(reorderedPrefix(all, group, c, c)).toEqual([]);
+});
+
+test('finds rules that an earlier rule already decides completely', () => {
+  const r = (name: string, src: string, dest: string | undefined, opts: Record<string, string | string[]>) => ({
+    ...rule(name, src, dest),
+    ...opts,
+  });
+  const fw = [
+    r('drop-ssh', 'lan', undefined, { target: 'DROP', proto: 'tcp', dest_port: '22' }),
+    r('allow-ssh-admin', 'lan', undefined, { target: 'ACCEPT', proto: 'tcp', dest_port: '22', src_ip: '10.0.0.5' }),
+    r('allow-web', 'lan', undefined, { target: 'ACCEPT', dest_port: '80 443' }),
+    r('allow-https', 'lan', undefined, { target: 'ACCEPT', proto: 'tcp', dest_port: '443' }),
+    r('allow-https-udp', 'lan', undefined, { target: 'ACCEPT', proto: 'tcp udp icmp', dest_port: '443' }),
+    r('timed', 'lan', undefined, { target: 'DROP', proto: 'all', start_time: '22:00' }),
+    r('after-timed', 'lan', undefined, { target: 'ACCEPT', proto: 'tcp', dest_port: '8080' }),
+    r('off', 'lan', undefined, { target: 'DROP', proto: 'all', enabled: '0' }),
+    r('after-off', 'lan', undefined, { target: 'ACCEPT', proto: 'udp', dest_port: '53' }),
+    r('mark', 'lan', undefined, { target: 'MARK', proto: 'all' }),
+    r('lan-dns', 'lan', undefined, { target: 'ACCEPT', proto: 'udp', dest_port: '53', src_ip: '192.168.1.0/24' }),
+    r('guest-icmp', 'guest', undefined, { target: 'ACCEPT', proto: 'icmp' }),
+    r('any-icmp', '*', undefined, { target: 'DROP', proto: 'icmp' }),
+    r('guest-fwd', 'guest', 'wan', { target: 'ACCEPT', proto: 'all' }),
+    r('guest-any', 'guest', '*', { target: 'REJECT', proto: 'all', src_ip: '192.168.2.0/24' }),
+    r('guest-fwd-host', 'guest', 'wan', { target: 'ACCEPT', proto: 'tcp', src_ip: '192.168.2.10' }),
+  ];
+  const by = (name: string) => shadowedRules(fw).get(name)?.['.name'];
+  // Same group, earlier and broader: proto all/tcp+udp default, port lists and CIDRs cover the later rule.
+  expect(by('allow-ssh-admin')).toBe('drop-ssh');
+  expect(by('allow-https')).toBe('allow-web');
+  // ICMP is outside the earlier rule's TCP + UDP default, and unknown options or disabled rules never cover.
+  expect(by('allow-https-udp')).toBeUndefined();
+  expect(by('after-timed')).toBeUndefined();
+  expect(by('after-off')).toBeUndefined();
+  // A MARK rule only tags packets, so it neither covers nor interrupts.
+  expect(by('lan-dns')).toBe('after-off');
+  // An any-zone rule runs before every zone's own rules, regardless of its position.
+  expect(by('guest-icmp')).toBe('any-icmp');
+  // Within forward_guest the uci order counts across destinations: guest → * comes after guest → wan here.
+  expect(by('guest-fwd')).toBeUndefined();
+  expect(by('guest-fwd-host')).toBe('guest-fwd');
+  expect(by('guest-any')).toBeUndefined();
+  expect(by('drop-ssh')).toBeUndefined();
+});
+
+test('explains why a rule never matches', () => {
+  const sec = (name: string, src: string, target: string) => ({ ...rule(name, src), name, target });
+  expect(describeShadow(sec('b', 'lan', 'ACCEPT'), sec('a', 'lan', 'DROP'))).toBe(
+    'Never matches: "a" above (Drop) catches all of this traffic first. Move this rule above it, narrow "a", or delete this rule.',
+  );
+  expect(describeShadow(sec('b', 'lan', 'ACCEPT'), sec('a', 'lan', 'ACCEPT'))).toBe(
+    'Redundant: "a" above (Allow) already does the same for all of this traffic. Delete this rule, or narrow "a".',
+  );
+  expect(describeShadow(sec('b', 'lan', 'ACCEPT'), sec('a', '*', 'DROP'))).toBe(
+    'Never matches: "a" (Drop, any zone → this router) is checked first and catches all of this traffic. Narrow "a", or delete this rule.',
+  );
 });
