@@ -81,7 +81,7 @@ wget -qO- https://github.com/johannes-z/openwrt-ui/releases/latest/download/inst
 
 Then open `http://192.168.1.1/` and log in as `root` with the router password. Run the same command again to update.
 
-The script downloads the latest [release](../../releases) and installs it. It needs internet access on the router and HTTPS support in `wget`, which current OpenWrt images include.
+The script looks up the latest [release](../../releases) on GitHub, downloads it with a progress bar and installs it, printing each step. It needs internet access on the router and HTTPS support in `wget`, which current OpenWrt images include. The lookup uses GitHub's API, which allows 60 requests per hour per IP address.
 
 ### From a release, without internet on the router
 
