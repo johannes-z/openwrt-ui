@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0] - 2026-12-16
+
+### Features
+
+- _(install)_ Show steps and download progress in the installer
+
 ## [0.2.6] - 2026-12-16
 
 ### Features
