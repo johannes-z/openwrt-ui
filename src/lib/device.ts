@@ -1,5 +1,5 @@
 // Read-only runtime state of the router (netifd, iwinfo, procfs, dnsmasq lease file).
-import { call, exec, readFile, RpcError, UBUS_METHOD_NOT_FOUND, UBUS_NOT_FOUND } from './rpc';
+import { call, exec, isUbusMissing, readFile } from './rpc';
 import { normMac } from './net';
 
 export interface Addr {
@@ -188,7 +188,7 @@ async function odhcpd<T>(method: string): Promise<T | undefined> {
   try {
     return await call<T>('dhcp', method);
   } catch (e) {
-    if (e instanceof RpcError && (e.code === UBUS_NOT_FOUND || e.code === UBUS_METHOD_NOT_FOUND)) return undefined;
+    if (isUbusMissing(e)) return undefined;
     throw e;
   }
 }
@@ -278,7 +278,7 @@ export async function neighbors(): Promise<Neighbor[]> {
 // iwinfo is absent on devices without Wi-Fi, which simply means no stations.
 export async function stations(): Promise<Station[]> {
   const { devices: ifs = [] } = await call<{ devices?: string[] }>('iwinfo', 'devices').catch((e: unknown) => {
-    if (e instanceof RpcError && e.code === UBUS_NOT_FOUND) return { devices: [] };
+    if (isUbusMissing(e)) return { devices: [] };
     throw e;
   });
   const lists = await Promise.all(

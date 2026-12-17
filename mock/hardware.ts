@@ -45,6 +45,8 @@ export interface Hardware {
   protoHandlers: Record<string, boolean>;
   // OpenWrt UI add-ins installed in /www/ui/addins when the mock starts; the add-in helper changes the set.
   addins: string[];
+  // Init scripts that are disabled and not running when the mock starts.
+  stoppedServices: string[];
   mtd: string;
   partitions: string;
   // Mutable: the mock's mount and umount change it.
@@ -174,6 +176,7 @@ const flint2: Hardware = {
     qmi: true,
   },
   addins: ['modems', 'openvpn'],
+  stoppedServices: [],
   mtd: 'dev:    size   erasesize  name\n',
   partitions:
     'major minor  #blocks  name\n\n 179        0    7634944 mmcblk0\n 179        1        512 mmcblk0p1\n 179        2        512 mmcblk0p2\n 179        3       4096 mmcblk0p3\n 179        4      32768 mmcblk0p4\n 179        5     524288 mmcblk0p5\n 179        6    7069695 mmcblk0p6\n   8        0   30031872 sda\n   8        1   30030848 sda1\n',
@@ -327,6 +330,8 @@ const archerC7: Hardware = {
   // openvpn-openssl and gre are installed without their add-ins, so the interface editor points to the Add-ins page.
   protoHandlers: { static: false, dhcp: false, dhcpv6: false, pppoe: false, ppp: false, openvpn: true, gre: true },
   addins: [],
+  // odhcpd is installed but stopped, so its dhcp ubus object is absent, which LuCI treats as no odhcpd leases.
+  stoppedServices: ['odhcpd'],
   mtd: 'dev:    size   erasesize  name\nmtd0: 00020000 00010000 "u-boot"\nmtd1: 00fd0000 00010000 "firmware"\nmtd2: 00285000 00010000 "kernel"\nmtd3: 00d4b000 00010000 "rootfs"\nmtd4: 00a10000 00010000 "rootfs_data"\nmtd5: 00010000 00010000 "art"\n',
   partitions:
     'major minor  #blocks  name\n\n  31        0        128 mtdblock0\n  31        1      16192 mtdblock1\n  31        2       2580 mtdblock2\n  31        3      13612 mtdblock3\n  31        4      10304 mtdblock4\n  31        5         64 mtdblock5\n   8        0   15633408 sda\n   8        1   15108096 sda1\n   8        2     524288 sda2\n',

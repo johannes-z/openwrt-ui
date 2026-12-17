@@ -1,53 +1,10 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { call, login, session, SessionExpiredError } from './rpc';
-
-type Reply = { result: [number, unknown?] } | { error: { code: number; message: string } };
-type Answer = (object: string, method: string, sid: string) => Reply;
-
-class MemoryStorage implements Storage {
-  [name: string]: unknown;
-  #items = new Map<string, string>();
-  get length() {
-    return this.#items.size;
-  }
-  clear() {
-    this.#items.clear();
-  }
-  getItem(key: string) {
-    return this.#items.get(key) ?? null;
-  }
-  key(index: number) {
-    return [...this.#items.keys()][index] ?? null;
-  }
-  removeItem(key: string) {
-    this.#items.delete(key);
-  }
-  setItem(key: string, value: string) {
-    this.#items.set(key, value);
-  }
-}
+import { type Answer, MemoryStorage, realFetch, type Reply, serve } from './ubus-stub';
 
 const SID_A = 'a'.repeat(32);
 const SID_B = 'b'.repeat(32);
 const ACCESS_DENIED: Reply = { error: { code: -32002, message: 'Access denied' } };
-const realFetch = globalThis.fetch;
-
-// A /ubus endpoint that answers each call of a batch with `answer`, after `before` resolves.
-function serve(answer: Answer, before: Promise<void> = Promise.resolve()) {
-  globalThis.fetch = Object.assign(
-    async (_: RequestInfo | URL, init?: RequestInit) => {
-      await before;
-      const calls = JSON.parse(typeof init?.body === 'string' ? init.body : '[]') as {
-        id: number;
-        params: [string, string, string];
-      }[];
-      return Response.json(
-        calls.map((c) => ({ jsonrpc: '2.0', id: c.id, ...answer(c.params[1], c.params[2], c.params[0]) })),
-      );
-    },
-    { preconnect: realFetch.preconnect },
-  );
-}
 
 const loginAs =
   (sid: string): Answer =>

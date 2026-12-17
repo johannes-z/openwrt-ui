@@ -1,5 +1,16 @@
-import { expect, test } from 'bun:test';
-import { clientIdDuid, parseLeaseFile, parseLeases4, parseLeases6 } from './device';
+import { afterEach, expect, test } from 'bun:test';
+import { clientIdDuid, leases6, parseLeaseFile, parseLeases4, parseLeases6, stations } from './device';
+import { RpcError } from './rpc';
+import { MemoryStorage, realFetch, type Reply, serve } from './ubus-stub';
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const ubusAnswers = (reply: Reply) => {
+  globalThis.sessionStorage = new MemoryStorage();
+  serve(() => reply);
+};
 
 test('parses IPv4 and IPv6 entries of a dnsmasq lease file', () => {
   const text = [
@@ -72,4 +83,21 @@ test('parses odhcpd leases, bare-hex MACs and prefixes', () => {
     },
   });
   expect(v6[0]).toMatchObject({ iaid: 'ff', valid: 0, prefixes: ['2001:db8:ff00::/60'], acceptReconf: true });
+});
+
+test('no odhcpd leases when uhttpd reports the dhcp object missing', async () => {
+  ubusAnswers({ error: { code: -32000, message: 'Object not found' } });
+  expect(await leases6()).toEqual([]);
+});
+
+test('other odhcpd errors still surface', async () => {
+  ubusAnswers({ result: [6] });
+  const e = await leases6().catch((err: unknown) => err);
+  expect(e).toBeInstanceOf(RpcError);
+  expect(e).toHaveProperty('code', 6);
+});
+
+test('no stations when uhttpd reports the iwinfo object missing', async () => {
+  ubusAnswers({ error: { code: -32000, message: 'Object not found' } });
+  expect(await stations()).toEqual([]);
 });

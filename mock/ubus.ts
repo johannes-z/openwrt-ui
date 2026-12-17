@@ -499,6 +499,16 @@ const handlers: Record<string, Handler> = {
 const NEWER_ODHCPD = new Set(['dhcp.remove_active_lease4', 'dhcp.remove_active_lease6']);
 const offered = (rt: Runtime, key: string) => rt.hw.id === 'flint2' || !NEWER_ODHCPD.has(key);
 
+// Objects a daemon registers on ubus, which exist only while its service runs.
+const DAEMON_OBJECTS: Record<string, string> = { dhcp: 'odhcpd' };
+const registered = (object: string) => {
+  const daemon = DAEMON_OBJECTS[object];
+  return daemon === undefined || services[daemon]?.running === true;
+};
+
+// uhttpd-mod-ubus's answer for an object that is not on ubus.
+const OBJECT_NOT_FOUND = { error: { code: -32000, message: 'Object not found' } };
+
 // uhttpd-mod-ubus "list": method signatures of the named objects (all objects without names), no session needed.
 export function list(params: unknown, rt: Runtime) {
   const names = Array.isArray(params) ? params.map(String) : [];
@@ -506,7 +516,7 @@ export function list(params: unknown, rt: Runtime) {
   for (const key of Object.keys(handlers)) {
     const dot = key.lastIndexOf('.');
     const object = key.slice(0, dot);
-    if ((names.length && !names.includes(object)) || !offered(rt, key)) continue;
+    if ((names.length && !names.includes(object)) || !offered(rt, key) || !registered(object)) continue;
     (out[object] ??= {})[key.slice(dot + 1)] = {};
   }
   return out;
@@ -528,19 +538,16 @@ export async function dispatch(sid: string, object: string, method: string, args
   const hostapd = /^hostapd\.(.+)$/.exec(object);
   if (hostapd?.[1]) {
     const r = ctx.rt.hostapd(hostapd[1], method, args);
-    return r === undefined ? [NOT_FOUND] : r === null ? [3] : [0, r];
+    return r === undefined ? OBJECT_NOT_FOUND : r === null ? [3] : [0, r];
   }
   if (ifaceAction?.[1]) {
     if (method === 'up' || method === 'renew') ctx.rt.restartInterface(ifaceAction[1]);
     return [0];
   }
+  const known = Object.keys(handlers).some((k) => k.slice(0, k.lastIndexOf('.')) === object);
+  if (!known || !registered(object)) return OBJECT_NOT_FOUND;
   const fn = offered(ctx.rt, `${object}.${method}`) ? handlers[`${object}.${method}`] : undefined;
-  if (!fn)
-    return [
-      object in Object.fromEntries(Object.keys(handlers).map((k) => [k.slice(0, k.lastIndexOf('.')), 1]))
-        ? 3
-        : NOT_FOUND,
-    ];
+  if (!fn) return [3];
   try {
     const data = await fn(args, { ...ctx, sid });
     return data === undefined ? [0] : [0, data];

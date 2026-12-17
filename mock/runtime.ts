@@ -180,6 +180,12 @@ export class Runtime {
           '/etc/shadow:root': '',
         };
     this.addins = new Set(hw.addins);
+    for (const name of hw.stoppedServices) {
+      const s = services[name];
+      if (!s) throw new Error(`Profile ${hw.id} stops unknown service ${name}`);
+      s.enabled = false;
+      s.running = false;
+    }
     for (const name of ['loopback', 'lan', 'wan', 'wan6', 'guest']) this.ifaceUp.set(name, this.bootedAt + 20_000);
     this.seedLog();
   }
