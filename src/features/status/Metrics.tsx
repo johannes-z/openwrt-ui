@@ -27,7 +27,7 @@ export function Metrics() {
   const tab = TABS.find(([t]) => t === params.get('tab'))?.[0] ?? 'system';
   return (
     <Page
-      title="Metrics"
+      title="Realtime graphs"
       actions={
         <span class="muted small">
           Live, sampled every {INTERVAL / 1000}s · last {Math.round((POINTS * INTERVAL) / 60000)} min

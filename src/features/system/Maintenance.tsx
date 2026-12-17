@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { board } from '../../lib/device';
 import { features } from '../../lib/features';
-import { useData, usePendingCount } from '../../lib/hooks';
+import { useData } from '../../lib/hooks';
 import { useCanWrite } from '../../lib/access';
 import { call, exec } from '../../lib/rpc';
 import { AsyncButton, Button, Card, ErrorBox, Loading, Modal, Page, Pre, Select } from '../../ui/kit';
@@ -23,18 +23,11 @@ type WaitState = { reason: string; defaults?: boolean };
 export function Maintenance() {
   const canWrite = useCanWrite();
   const data = useData(load);
-  const pending = usePendingCount();
   const [waiting, setWaiting] = useState<WaitState>();
   const [firmware, setFirmware] = useState<ImageCheck>();
   const [restore, setRestore] = useState<string>();
   const [backupList, setBackupList] = useState<string[]>();
   const [mtd, setMtd] = useState<string>();
-
-  const reboot = () =>
-    attempt(async () => {
-      await call('system', 'reboot');
-      setWaiting({ reason: 'Rebooting' });
-    });
 
   const uploadBackup = (file: File) =>
     attempt(async () => {
@@ -91,10 +84,10 @@ export function Maintenance() {
   const part = d?.mtdParts.find((p) => String(p.index) === (mtd ?? String(d.mtdParts[0]?.index)));
 
   return (
-    <Page title="Backup & flash">
+    <Page title="Backup / flash firmware">
       <ErrorBox error={data.error} />
       {canWrite === false ? (
-        <p class="muted">Backups, restores, flashing and reboots need an administrator login.</p>
+        <p class="muted">Backups, restores and flashing need an administrator login.</p>
       ) : !d || canWrite === undefined ? (
         <Loading lines={8} />
       ) : (
@@ -151,15 +144,6 @@ export function Maintenance() {
                 page in the OpenWrt wiki.
               </p>
             )}
-          </Card>
-          <Card title="Reboot">
-            <p class="muted">Restart the router. Clients lose connectivity for about a minute.</p>
-            {pending > 0 && (
-              <div class="warnbox">
-                There are unsaved changes that will be lost on reboot. Apply or revert them first.
-              </div>
-            )}
-            <AsyncButton onClick={() => (confirm('Reboot now?') ? reboot() : Promise.resolve())}>Reboot</AsyncButton>
           </Card>
           {d.env.rootfsData && (
             <Card title="Factory reset">

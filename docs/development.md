@@ -12,7 +12,7 @@ bun run mock:c7   # TP-Link Archer C7 v2: ath79, swconfig switch, 802.11n/ac, op
 
 Log in as `root` with an empty password. The mock behaves like rpcd: changes are staged per session and _Apply_ writes real UCI files to `mock/.state/config/` (`mock/.state-archer-c7/` for the C7). `bun run mock:reset` starts both profiles over from `mock/seed*/`. To run both at once, start the second with `-- --port 5175 --bypass-lock`.
 
-To try your own configuration, restore a router backup under _Backup & flash_ in the mock; it stays in the git-ignored `mock/.state/`.
+To try your own configuration, restore a router backup under _System > Backup / flash firmware_ in the mock; it stays in the git-ignored `mock/.state/`.
 
 Against a real router: `ROUTER=http://192.168.1.1 bun run dev`.
 

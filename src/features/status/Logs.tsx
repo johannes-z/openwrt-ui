@@ -109,7 +109,7 @@ export function Logs() {
   const scroll = (top: boolean) => pre.current?.scrollTo({ top: top ? 0 : pre.current.scrollHeight });
 
   return (
-    <Page title="Logs">
+    <Page title="System log">
       <Tabs
         tabs={[
           ['system', 'System log'],

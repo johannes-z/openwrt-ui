@@ -121,12 +121,37 @@ pre {
   color: var(--muted);
   font-size: 12px;
 }
-.nav h3 {
+.nav summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   font-size: 11px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
-  margin: 14px 10px 4px;
+  margin: 6px 0 2px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.nav summary::-webkit-details-marker {
+  display: none;
+}
+.nav summary::after {
+  content: '▸';
+  font-size: 10px;
+}
+.nav details[open] > summary::after {
+  content: '▾';
+}
+.nav summary:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.nav summary:focus-visible {
+  outline: 2px solid var(--accent);
 }
 .nav a {
   display: block;
@@ -501,6 +526,7 @@ input.switch:checked {
   overflow-x: auto;
 }
 .tabs button {
+  position: relative;
   border: 0;
   background: none;
   padding: 8px 12px;
@@ -829,68 +855,96 @@ table.vlan {
 .vlan .vid[aria-invalid='true'] {
   border-color: var(--bad);
 }
-.vcell {
-  display: inline-flex;
-  gap: 2px;
+.bvlan .vcol {
+  width: 56px;
+  min-width: 56px;
 }
-.vlan .mem,
-.vlan .pvid,
-.vlan-chip {
-  font: inherit;
+.bvlan th:first-child,
+.bvlan td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--panel);
+}
+.bvlan thead th {
+  position: relative;
+  max-width: 72px;
+}
+.bvlan tbody th {
+  min-width: 140px;
+  font-weight: normal;
+}
+.bvlan tbody th small,
+.bvlan small.ssid {
+  display: block;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: normal;
+  color: var(--muted);
+}
+.bvlan tbody th small.err {
+  color: var(--bad);
+}
+.bvlan .warn,
+.bvlan .warn small.ssid {
+  color: var(--warn);
+}
+.bvlan select.tag {
+  width: 52px;
+  padding: 2px 2px 2px 6px;
   font-size: 12px;
   font-weight: 600;
-  height: 24px;
-  min-width: 24px;
-  border: 1px solid transparent;
-  border-radius: 4px;
+  border-style: dashed;
+  border-color: var(--muted);
   background: none;
   color: var(--muted);
 }
-.vlan .mem,
-.vlan .pvid {
-  cursor: pointer;
-}
-.vlan .mem {
-  width: 28px;
-  border: 1px dashed var(--line);
-}
-.vlan .mem[data-v='u'],
-.vlan-chip.u {
+.bvlan select.t-u {
   border: 1px solid transparent;
   background: var(--ok-bg);
   color: var(--ok);
 }
-.vlan .mem[data-v='t'],
-.vlan-chip.t {
+.bvlan select.t-t {
   border: 1px solid transparent;
   background: var(--info-bg);
   color: var(--info);
 }
-.vlan .pvid[aria-pressed='true'],
-.vlan-chip.p {
-  background: var(--accent);
-  color: var(--accent-fg);
+.bvlan tfoot th,
+.bvlan tfoot td {
+  border-bottom: 0;
 }
-.vlan .pvid:disabled {
-  visibility: hidden;
-}
-.vlan .mem:hover,
-.vlan .pvid:hover:not([aria-pressed='true']) {
-  border-color: var(--accent);
-}
-.vlan button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.vlan-chip {
-  display: inline-flex;
+.vlan-enable {
+  display: flex;
+  gap: 8px;
   align-items: center;
-  justify-content: center;
-  height: 18px;
-  min-width: 18px;
+  font-weight: 600;
 }
-.vlan-add {
-  margin-top: 8px;
+.vlan-hint {
+  margin: 2px 0 12px 24px;
+}
+.vlan-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 10px;
+}
+.vlan-foot label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.warnbox ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.tab-err {
+  margin-left: 6px;
+  color: var(--bad);
+  font-weight: 700;
 }
 .signal {
   display: inline-flex;

@@ -2,7 +2,8 @@ import { useState } from 'preact/hooks';
 import { useDraft } from '../../lib/draft';
 import * as uci from '../../lib/uci';
 import { list, opt, options, type Section } from '../../lib/uci';
-import { Button, Check, ErrorBox, ListInput, Modal, SaveFooter, Select, Tabs, Text } from '../../ui/kit';
+import { Check, ListInput, Modal, SaveFooter, Select, Tabs, Text } from '../../ui/kit';
+import { BridgeVlans } from './BridgeVlans';
 import {
   asDevType,
   canonical,
@@ -20,45 +21,7 @@ import {
   TYPE_LABELS,
   visible,
 } from './deviceModel';
-import { bridgePortCandidates, readVlans, type Vlan, vlanPorts } from './model';
-
-const MEMBERSHIP = { '': 'not a member', u: 'untagged', t: 'tagged' } as const;
-const NEXT_MEMBERSHIP = { '': 'u', u: 't', t: '' } as const;
-
-function VlanCell(props: { port: string; vlan: string; flag: string; onChange: (flag: string) => void }) {
-  const mem = props.flag.startsWith('t') ? 't' : props.flag.startsWith('u') ? 'u' : '';
-  const pvid = props.flag.endsWith('*');
-  return (
-    <div class="vcell">
-      <button
-        type="button"
-        class="mem"
-        data-v={mem}
-        title={MEMBERSHIP[mem]}
-        aria-label={`${props.port}, VLAN ${props.vlan}: ${MEMBERSHIP[mem]}`}
-        onClick={() => {
-          const next = NEXT_MEMBERSHIP[mem];
-          props.onChange(next && pvid ? `${next}*` : next);
-        }}
-      >
-        {mem ? mem.toUpperCase() : '–'}
-      </button>
-      <button
-        type="button"
-        class="pvid"
-        aria-pressed={pvid}
-        disabled={!mem}
-        title="PVID"
-        aria-label={`PVID for ${props.port}: VLAN ${props.vlan}`}
-        onClick={() => props.onChange(pvid ? mem : `${mem}*`)}
-      >
-        P
-      </button>
-    </div>
-  );
-}
-
-type BridgeVlan = Vlan & { local: boolean };
+import { bridgePortCandidates, readVlans, vidError, vlanPorts, vlanUsers } from './model';
 
 export interface EditorTarget {
   // The configured section, or a device without one (LuCI's "Configure…"), or neither for a new device.
@@ -72,6 +35,7 @@ export function DeviceEditor(props: {
   status: Record<string, DevDetail>;
   types: DevType[];
   tables: [string, string][];
+  ssids: Record<string, string>;
   onClose: () => void;
 }) {
   const { section, device } = props.target;
@@ -130,14 +94,7 @@ export function DeviceEditor(props: {
     d.arr('ports'),
   );
 
-  const originalVlans: BridgeVlan[] = readVlans(props.network, d.str('name')).map((v) => ({
-    ...v,
-    local:
-      opt(
-        props.network.find((s) => s['.name'] === v.section),
-        'local',
-      ) !== '0',
-  }));
+  const originalVlans = readVlans(props.network, d.str('name'));
   const [vlans, setVlans] = useState(originalVlans);
   // Columns: bridge ports, ports referenced by its VLANs, and Wi-Fi interfaces bridged in by the wireless config.
   const vlanColumns = [
@@ -160,9 +117,7 @@ export function DeviceEditor(props: {
       (type === '8021q' || type === '8021ad') &&
       !(/^\d+$/.test(d.str('vid')) && Number(d.str('vid')) >= 1 && Number(d.str('vid')) <= 4094) &&
       'VLAN ID must be 1–4094',
-    vlans: vlans.some((v) => !(/^\d+$/.test(v.vlan) && Number(v.vlan) >= 1 && Number(v.vlan) <= 4094))
-      ? 'Each VLAN needs an ID 1–4094'
-      : new Set(vlans.map((v) => Number(v.vlan))).size !== vlans.length && 'VLAN IDs must be unique',
+    vlans: vlans.map((v) => vidError(v, vlans)).find(Boolean) ?? false,
   };
   const tabOf = (k: string): Tab | 'bridgevlan' =>
     k === 'vlans' ? 'bridgevlan' : (FIELDS.find((f) => f.key === k)?.tab ?? 'general');
@@ -205,17 +160,6 @@ export function DeviceEditor(props: {
         await uci.add('network', 'bridge-vlan', Object.fromEntries(Object.entries(values).filter(([, x]) => x.length)));
     }
   };
-
-  const setFlag = (i: number, port: string, flag: string) =>
-    setVlans((vs) =>
-      vs.map((v, j) => {
-        if (j === i) return { ...v, ports: { ...v.ports, [port]: flag } };
-        // A port has a single PVID, so marking one VLAN primary clears the mark elsewhere.
-        if (flag.endsWith('*') && v.ports[port]?.endsWith('*'))
-          return { ...v, ports: { ...v.ports, [port]: v.ports[port]?.replace('*', '') ?? '' } };
-        return v;
-      }),
-    );
 
   const renderField = (f: Field) => {
     const v = d.str(f.key);
@@ -344,7 +288,7 @@ export function DeviceEditor(props: {
       onClose={props.onClose}
       footer={<SaveFooter onClose={props.onClose} invalid={invalid} save={save} />}
     >
-      <Tabs tabs={tabs.map(([k, l]) => [k, badTabs.has(k) ? `${l} (!)` : l])} value={tab} onChange={setTab} />
+      <Tabs tabs={tabs.map(([k, l]) => [k, l, badTabs.has(k)])} value={tab} onChange={setTab} />
       <div class="tab-body">
         {tab === 'general' && (
           <>
@@ -422,114 +366,16 @@ export function DeviceEditor(props: {
         {tab === 'brport' && fieldsOf('brport')}
         {tab === 'pse' && fieldsOf('pse')}
         {tab === 'bridgevlan' && (
-          <>
-            <Check
-              label="Enable VLAN filtering"
-              checked={d.flag('vlan_filtering', vlanFilteringDefault)}
-              onChange={(v) => d.setFlag('vlan_filtering', v, vlanFilteringDefault)}
-            />
-            {vlans.length > 0 ? (
-              <>
-                <p class="muted small">
-                  <span class="vlan-chip u">U</span> untagged · <span class="vlan-chip t">T</span> tagged ·{' '}
-                  <span class="vlan-chip p">P</span> PVID: the VLAN for untagged incoming traffic, one per port. Click a
-                  cell to cycle. Local: the bridge itself is a member, so interfaces can use <code>{name}.ID</code>.
-                </p>
-                <div class="table-wrap">
-                  <table class="vlan">
-                    <thead>
-                      <tr>
-                        <th scope="col">VLAN ID</th>
-                        <th scope="col">Local</th>
-                        {vlanColumns.map((p) => (
-                          <th scope="col" key={p} title={p}>
-                            {p}
-                          </th>
-                        ))}
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {vlans.map((v, i) => (
-                        <tr key={v.section ?? `new-${i}`}>
-                          <td>
-                            <input
-                              class="vid"
-                              inputMode="numeric"
-                              aria-label="VLAN ID"
-                              aria-invalid={
-                                !(Number(v.vlan) >= 1 && Number(v.vlan) <= 4094) ||
-                                vlans.filter((x) => Number(x.vlan) === Number(v.vlan)).length > 1
-                              }
-                              value={v.vlan}
-                              onInput={(e) => {
-                                const val = e.currentTarget.value;
-                                setVlans((vs) => vs.map((x, j) => (j === i ? { ...x, vlan: val } : x)));
-                              }}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="checkbox"
-                              aria-label={`VLAN ${v.vlan} local`}
-                              checked={v.local}
-                              onChange={(e) => {
-                                const local = e.currentTarget.checked;
-                                setVlans((vs) => vs.map((x, j) => (j === i ? { ...x, local } : x)));
-                              }}
-                            />
-                          </td>
-                          {vlanColumns.map((p) => (
-                            <td key={p}>
-                              <VlanCell
-                                port={p}
-                                vlan={v.vlan}
-                                flag={v.ports[p] ?? ''}
-                                onChange={(f) => setFlag(i, p, f)}
-                              />
-                            </td>
-                          ))}
-                          <td>
-                            <Button
-                              small
-                              kind="ghost"
-                              aria-label={`Remove VLAN ${v.vlan}`}
-                              title="Remove VLAN"
-                              onClick={() => setVlans((vs) => vs.filter((_, j) => j !== i))}
-                            >
-                              ✕
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <ErrorBox error={errors.vlans || undefined} />
-              </>
-            ) : (
-              <p class="muted small">
-                No VLANs: all ports share one untagged network. Adding a VLAN enables filtering.
-              </p>
-            )}
-            <Button
-              small
-              class="vlan-add"
-              onClick={() =>
-                setVlans((vs) => [
-                  ...vs,
-                  {
-                    vlan: String(Math.max(0, ...vs.map((v) => Number(v.vlan) || 0)) + 1),
-                    ports: {},
-                    original: {},
-                    local: true,
-                  },
-                ])
-              }
-            >
-              Add VLAN
-            </Button>
-          </>
+          <BridgeVlans
+            bridge={name}
+            filtering={d.flag('vlan_filtering', vlanFilteringDefault)}
+            onFiltering={(v) => d.setFlag('vlan_filtering', v, vlanFilteringDefault)}
+            vlans={vlans}
+            onChange={setVlans}
+            ports={vlanColumns}
+            users={vlanUsers(props.network, name)}
+            ssids={props.ssids}
+          />
         )}
       </div>
     </Modal>

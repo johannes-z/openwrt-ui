@@ -79,14 +79,20 @@ function Shell(props: { onLogout: () => void }) {
 
   return (
     <div class="shell">
-      <nav class={`nav ${menuOpen ? 'open' : ''}`} onClick={() => setMenuOpen(false)}>
+      <nav
+        class={`nav ${menuOpen ? 'open' : ''}`}
+        onClick={(e) => {
+          if (e.target instanceof Element && e.target.closest('a')) setMenuOpen(false);
+        }}
+      >
         <div class="brand">
           {board.data?.hostname ?? 'OpenWrt'}
           <small>{board.data?.model ?? ' '}</small>
         </div>
         {nav.map((g) => (
-          <div key={g.title}>
-            <h3>{g.title}</h3>
+          // Only the current page's group opens by itself, so every group heading fits on screen.
+          <details key={g.title} open={route !== undefined && g.routes.includes(route)}>
+            <summary>{g.title}</summary>
             {g.routes.map((r) =>
               r.when ? (
                 <ConditionalLink key={r.path} route={r} when={r.when} current={r === route} />
@@ -96,7 +102,7 @@ function Shell(props: { onLogout: () => void }) {
                 </a>
               ),
             )}
-          </div>
+          </details>
         ))}
       </nav>
       <div class="main">

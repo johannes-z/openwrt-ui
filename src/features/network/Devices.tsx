@@ -10,6 +10,7 @@ import { attempt } from '../../ui/toast';
 import { DeviceEditor, type EditorTarget } from './DeviceEditor';
 import { asDevType, availableTypes, type DevDetail, formatSpeed, isWifi, TYPE_LABELS } from './deviceModel';
 import { parseRtTables } from './iproute';
+import { wirelessStatus } from './wireless/api';
 
 interface Row {
   name: string;
@@ -44,12 +45,26 @@ function Speed(props: { st?: DevDetail }) {
 
 export function Devices() {
   const cfg = useConfigs('network');
+  const wireless = useConfigs('wireless');
+  const radios = useData(wirelessStatus);
   const live = useData(() => call<Record<string, DevDetail>>('network.device', 'status', {}), [], 5000);
   const features = useFeatures();
   const tables = useData(async () => parseRtTables(await readFile('/etc/iproute2/rt_tables')));
   const [editing, setEditing] = useState<EditorTarget>();
   const net = cfg.data?.network ?? [];
   const status = live.data ?? {};
+  const wifi = wireless.data?.wireless ?? [];
+  const ssids = Object.fromEntries(
+    Object.values(radios.data ?? {}).flatMap((r) =>
+      r.interfaces.flatMap((i) => {
+        const ssid = opt(
+          wifi.find((s) => s['.name'] === i.section),
+          'ssid',
+        );
+        return i.ifname && ssid ? [[i.ifname, ssid]] : [];
+      }),
+    ),
+  );
   const cfgDevs = net.filter((s) => s['.type'] === 'device');
   const configuredNames = new Set(cfgDevs.map((s) => opt(s, 'name') ?? ''));
   const rows: Row[] = [
@@ -180,6 +195,7 @@ export function Devices() {
           status={status}
           types={availableTypes({ bonding: features.data?.bonding ?? false, vrf: features.data?.vrf ?? false })}
           tables={(tables.data ?? []).map((t): [string, string] => [t.name, `${t.name} (${t.id})`])}
+          ssids={ssids}
           onClose={() => setEditing(undefined)}
         />
       )}

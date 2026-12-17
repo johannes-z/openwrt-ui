@@ -65,7 +65,7 @@ export function Upgrade() {
   const d = data.data;
   if (!d) {
     return (
-      <Page title="Firmware upgrade">
+      <Page title="Attended Sysupgrade">
         <ErrorBox error={data.error} />
         <Loading lines={6} />
       </Page>
@@ -128,7 +128,7 @@ export function Upgrade() {
   };
 
   return (
-    <Page title="Firmware upgrade">
+    <Page title="Attended Sysupgrade">
       <ErrorBox error={data.error} />
       <div class="grid-2">
         <Card

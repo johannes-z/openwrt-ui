@@ -22,18 +22,45 @@ export const nav: NavGroup[] = [
   {
     title: 'Status',
     routes: [
-      { path: '/', title: 'Overview', load: () => import('../features/status/Overview').then((m) => m.Overview) },
-      { path: '/metrics', title: 'Metrics', load: () => import('../features/status/Metrics').then((m) => m.Metrics) },
-      { path: '/logs', title: 'Logs', load: () => import('../features/status/Logs').then((m) => m.Logs) },
+      {
+        path: '/',
+        title: 'Overview',
+        load: () => import('../features/status/Overview').then((m) => m.Overview),
+      },
+      {
+        path: '/status/routing',
+        title: 'Routing',
+        load: () => import('../features/network/RoutingStatus').then((m) => m.RoutingStatus),
+      },
+      {
+        path: '/firewall/status',
+        title: 'Firewall',
+        load: () => import('../features/firewall/Status').then((m) => m.FirewallStatus),
+      },
+      {
+        path: '/logs',
+        title: 'System log',
+        load: () => import('../features/status/Logs').then((m) => m.Logs),
+      },
       {
         path: '/processes',
         title: 'Processes',
         load: () => import('../features/status/Processes').then((m) => m.Processes),
       },
+      {
+        path: '/network/channels',
+        title: 'Channel analysis',
+        load: () => import('../features/network/ChannelAnalysis').then((m) => m.ChannelAnalysis),
+      },
+      {
+        path: '/metrics',
+        title: 'Realtime graphs',
+        load: () => import('../features/status/Metrics').then((m) => m.Metrics),
+      },
     ],
   },
   {
-    title: 'Setup',
+    title: 'Wizard',
     routes: [
       {
         path: '/setup/network',
@@ -44,6 +71,76 @@ export const nav: NavGroup[] = [
         path: '/setup/expose',
         title: 'Expose a device',
         load: () => import('../features/setup/ExposeWizard').then((m) => m.ExposeWizard),
+      },
+    ],
+  },
+  {
+    title: 'System',
+    routes: [
+      {
+        path: '/system',
+        title: 'General',
+        load: () => import('../features/system/General').then((m) => m.General),
+      },
+      {
+        path: '/system/admin',
+        title: 'Administration',
+        load: () => import('../features/system/Admin').then((m) => m.Admin),
+      },
+      {
+        path: '/system/software',
+        title: 'Software',
+        load: () => import('../features/system/Software').then((m) => m.Software),
+      },
+      {
+        path: '/system/repokeys',
+        title: 'Repository keys',
+        load: () => import('../features/system/RepoKeys').then((m) => m.RepoKeys),
+      },
+      {
+        path: '/system/startup',
+        title: 'Startup',
+        load: () => import('../features/system/Startup').then((m) => m.Startup),
+      },
+      {
+        path: '/system/cron',
+        title: 'Scheduled tasks',
+        load: () => import('../features/system/Cron').then((m) => m.Cron),
+      },
+      {
+        path: '/system/mounts',
+        title: 'Mount points',
+        load: () => import('../features/system/Mounts').then((m) => m.Mounts),
+      },
+      {
+        path: '/system/leds',
+        title: 'LED configuration',
+        load: () => import('../features/system/Leds').then((m) => m.Leds),
+      },
+      {
+        path: '/system/upgrade',
+        title: 'Attended Sysupgrade',
+        load: () => import('../features/system/Upgrade').then((m) => m.Upgrade),
+      },
+      {
+        path: '/system/maintenance',
+        title: 'Backup / flash firmware',
+        load: () => import('../features/system/Maintenance').then((m) => m.Maintenance),
+      },
+      {
+        path: '/system/uci',
+        title: 'UCI editor',
+        load: () => import('../features/uci').then((m) => m.UciEditor),
+      },
+      {
+        path: '/system/addins',
+        title: 'Add-ins',
+        load: () => import('../features/system/Addins').then((m) => m.Addins),
+      },
+      {
+        path: '/system/reboot',
+        title: 'Reboot',
+        load: () => import('../features/system/Reboot').then((m) => m.Reboot),
       },
     ],
   },
@@ -72,11 +169,6 @@ export const nav: NavGroup[] = [
         load: () => import('../features/network/Wireless').then((m) => m.Wireless),
       },
       {
-        path: '/network/channels',
-        title: 'Channel analysis',
-        load: () => import('../features/network/ChannelAnalysis').then((m) => m.ChannelAnalysis),
-      },
-      {
         path: '/network/routes',
         title: 'Routes',
         load: () => import('../features/network/Routes').then((m) => m.Routes),
@@ -101,13 +193,21 @@ export const nav: NavGroup[] = [
         title: 'Static leases',
         load: () => import('../features/dhcp/StaticLeases').then((m) => m.StaticLeases),
       },
-      { path: '/dhcp/pools', title: 'DHCP pools', load: () => import('../features/dhcp/Pools').then((m) => m.Pools) },
+      {
+        path: '/dhcp/pools',
+        title: 'DHCP pools',
+        load: () => import('../features/dhcp/Pools').then((m) => m.Pools),
+      },
       {
         path: '/dhcp/server',
         title: 'DHCP server',
         load: () => import('../features/dhcp/DhcpServer').then((m) => m.DhcpServer),
       },
-      { path: '/dhcp/dns', title: 'DNS', load: () => import('../features/dhcp/Dns').then((m) => m.Dns) },
+      {
+        path: '/dhcp/dns',
+        title: 'DNS',
+        load: () => import('../features/dhcp/Dns').then((m) => m.Dns),
+      },
       {
         path: '/dhcp/records',
         title: 'DNS records',
@@ -142,64 +242,6 @@ export const nav: NavGroup[] = [
         path: '/firewall/ipsets',
         title: 'IP sets',
         load: () => import('../features/firewall/IpSets').then((m) => m.IpSets),
-      },
-      {
-        path: '/firewall/status',
-        title: 'Firewall status',
-        load: () => import('../features/firewall/Status').then((m) => m.FirewallStatus),
-      },
-    ],
-  },
-  {
-    title: 'System',
-    routes: [
-      { path: '/system', title: 'General', load: () => import('../features/system/General').then((m) => m.General) },
-      {
-        path: '/system/admin',
-        title: 'Administration',
-        load: () => import('../features/system/Admin').then((m) => m.Admin),
-      },
-      {
-        path: '/system/software',
-        title: 'Software',
-        load: () => import('../features/system/Software').then((m) => m.Software),
-      },
-      {
-        path: '/system/repokeys',
-        title: 'Repository keys',
-        load: () => import('../features/system/RepoKeys').then((m) => m.RepoKeys),
-      },
-      {
-        path: '/system/startup',
-        title: 'Startup',
-        load: () => import('../features/system/Startup').then((m) => m.Startup),
-      },
-      {
-        path: '/system/cron',
-        title: 'Scheduled tasks',
-        load: () => import('../features/system/Cron').then((m) => m.Cron),
-      },
-      {
-        path: '/system/mounts',
-        title: 'Mount points',
-        load: () => import('../features/system/Mounts').then((m) => m.Mounts),
-      },
-      { path: '/system/leds', title: 'LEDs', load: () => import('../features/system/Leds').then((m) => m.Leds) },
-      {
-        path: '/system/maintenance',
-        title: 'Backup & flash',
-        load: () => import('../features/system/Maintenance').then((m) => m.Maintenance),
-      },
-      {
-        path: '/system/upgrade',
-        title: 'Firmware upgrade',
-        load: () => import('../features/system/Upgrade').then((m) => m.Upgrade),
-      },
-      { path: '/system/uci', title: 'UCI editor', load: () => import('../features/uci').then((m) => m.UciEditor) },
-      {
-        path: '/system/addins',
-        title: 'Add-ins',
-        load: () => import('../features/system/Addins').then((m) => m.Addins),
       },
     ],
   },

@@ -121,12 +121,46 @@ export function Loading(props: { lines?: number }) {
   );
 }
 
-export function Tabs<T extends string>(props: { tabs: [T, string][]; value: T; onChange: (t: T) => void }) {
+// `invalid` marks a tab whose fields have errors.
+export function Tabs<T extends string>(props: {
+  tabs: [T, string, invalid?: boolean][];
+  value: T;
+  onChange: (t: T) => void;
+}) {
+  const keys = props.tabs.map(([k]) => k);
+  const move = (key: string, i: number, tab: HTMLElement) => {
+    const n = keys.length;
+    const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: n - 1 }[key];
+    if (to === undefined) return false;
+    const j = (to + n) % n;
+    const target = keys[j];
+    const el = tab.parentElement?.children[j];
+    if (target === undefined) return false;
+    props.onChange(target);
+    if (el instanceof HTMLElement) el.focus();
+    return true;
+  };
   return (
     <div class="tabs" role="tablist">
-      {props.tabs.map(([k, label]) => (
-        <button type="button" key={k} role="tab" aria-selected={k === props.value} onClick={() => props.onChange(k)}>
+      {props.tabs.map(([k, label, invalid], i) => (
+        <button
+          type="button"
+          key={k}
+          role="tab"
+          aria-selected={k === props.value}
+          tabIndex={k === props.value ? 0 : -1}
+          onClick={() => props.onChange(k)}
+          onKeyDown={(e) => {
+            if (move(e.key, i, e.currentTarget)) e.preventDefault();
+          }}
+        >
           {label}
+          {invalid && (
+            <span class="tab-err" aria-hidden="true">
+              !
+            </span>
+          )}
+          {invalid && <span class="visually-hidden"> (has errors)</span>}
         </button>
       ))}
     </div>
