@@ -4,3 +4,7 @@ singleQuote = true
 
 [lint]
 typeAware = true
+
+# Vite defines it at build time; tests run the sources directly.
+[define]
+"__OWUI_VERSION__" = "\"0.0.0-test\""

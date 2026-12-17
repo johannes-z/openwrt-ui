@@ -16,7 +16,12 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "types": ["node", "bun"]
+    "resolveJsonModule": true,
+    "types": ["node", "bun"],
+    "paths": {
+      "@openwrt-ui/sdk": ["./src/sdk.ts"],
+      "@openwrt-ui/sdk/addin": ["./src/addins/types.ts"]
+    }
   },
-  "include": ["src", "mock", "scripts", "vite.config.ts", "bump.config.ts"]
+  "include": ["src", "addins", "mock", "scripts", "vite.config.ts", "bump.config.ts"]
 }

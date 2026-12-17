@@ -12,7 +12,7 @@ interface Service {
   running: boolean;
 }
 
-type Action = 'start' | 'stop' | 'restart' | 'enable' | 'disable';
+type Action = 'start' | 'stop' | 'restart' | 'reload' | 'enable' | 'disable';
 
 export function Startup() {
   const list = useData(() => call<Record<string, Service>>('rc', 'list', {}), [], 10000);
@@ -73,6 +73,13 @@ export function Startup() {
                       )}{' '}
                       <AsyncButton small onClick={() => act(n, 'restart')}>
                         Restart
+                      </AsyncButton>{' '}
+                      <AsyncButton
+                        small
+                        onClick={() => act(n, 'reload')}
+                        title="Reread the configuration without a restart"
+                      >
+                        Reload
                       </AsyncButton>
                     </>
                   ),

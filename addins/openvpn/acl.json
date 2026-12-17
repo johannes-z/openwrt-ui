@@ -1,0 +1,30 @@
+{
+  "openwrt-ui-view": {
+    "read": {
+      "uci": ["openvpn"]
+    }
+  },
+  "openwrt-ui": {
+    "read": {
+      "file": {
+        "/etc/openvpn": ["list"],
+        "/tmp/owui-openvpn.key": ["read"]
+      }
+    },
+    "write": {
+      "file": {
+        "/bin/mkdir -p /etc/openvpn": ["exec"],
+        "/usr/sbin/openvpn --tls-crypt-v2 /tmp/owui-openvpn-server.key --genkey tls-crypt-v2-client /tmp/owui-openvpn.key": [
+          "exec"
+        ],
+        "/usr/sbin/openvpn --genkey secret /tmp/owui-openvpn.key": ["exec"],
+        "/usr/sbin/openvpn --genkey tls-crypt /tmp/owui-openvpn.key": ["exec"],
+        "/usr/sbin/openvpn --genkey tls-auth /tmp/owui-openvpn.key": ["exec"],
+        "/usr/sbin/openvpn --genkey auth-token /tmp/owui-openvpn.key": ["exec"],
+        "/usr/sbin/openvpn --genkey tls-crypt-v2-server /tmp/owui-openvpn.key": ["exec"],
+        "/tmp/owui-openvpn.key": ["write"],
+        "/tmp/owui-openvpn-server.key": ["write"]
+      }
+    }
+  }
+}

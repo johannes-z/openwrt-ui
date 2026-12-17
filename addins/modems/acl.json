@@ -1,0 +1,17 @@
+{
+  "openwrt-ui-view": {
+    "read": {
+      "file": {
+        "/usr/bin/mmcli -L -J": ["exec"]
+      }
+    }
+  },
+  "openwrt-ui": {
+    "write": {
+      "file": {
+        "/usr/bin/mmcli -m ? -J": ["exec"],
+        "/usr/bin/mmcli -m ?? -J": ["exec"]
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+config global
+	option anon_swap '0'
+	option anon_mount '0'
+	option auto_swap '1'
+	option auto_mount '1'
+	option delay_root '5'
+	option check_fs '0'
+
+config mount
+	option target '/mnt/sda1'
+	option uuid '6b2f1c3e-8d4a-4f7b-9e21-0c5a7d3b1f88'
+	option enabled '1'

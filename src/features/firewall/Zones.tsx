@@ -1,27 +1,18 @@
 import { useState } from 'preact/hooks';
-import { useDraft } from '../../lib/draft';
 import { useConfigs, useData } from '../../lib/hooks';
 import { ifaceCidr, sortedInterfaces, sortedZones, sortInterfaces } from '../../lib/order';
 import { exec } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
-import { list, opt, options, type Section } from '../../lib/uci';
-import {
-  AsyncButton,
-  Button,
-  Card,
-  Check,
-  ErrorBox,
-  Loading,
-  Modal,
-  Page,
-  Pre,
-  SaveFooter,
-  Select,
-  Text,
-} from '../../ui/kit';
+import { list, opt, type Section } from '../../lib/uci';
+import { Button, Card, ErrorBox, Loading, Modal, Page, Pre } from '../../ui/kit';
 import { attempt } from '../../ui/toast';
 import { ZoneBadge } from '../../ui/ZoneBadge';
-import { anyZoneRules, hasForwarding, POLICIES, type Reach, reach } from './model';
+import { CustomRules } from './CustomRules';
+import { Defaults } from './Defaults';
+import { useFwEnv } from './env';
+import { SnatMigration } from './Migration';
+import { anyZoneRules, hasForwarding, type Reach, reach, zoneRefs } from './model';
+import { ZoneEditor } from './ZoneEditor';
 
 const ROUTER = '';
 
@@ -62,6 +53,7 @@ const tone = (r: Reach) => `reach-${r.kind}`;
 
 export function Zones() {
   const cfg = useConfigs('firewall', 'network');
+  const env = useFwEnv();
   const [editing, setEditing] = useState<Section | 'new'>();
   const [ruleset, setRuleset] = useState(false);
   const fw = cfg.data?.firewall ?? [];
@@ -81,10 +73,10 @@ export function Zones() {
 
   const removeZone = async (z: Section) => {
     const name = opt(z, 'name') ?? '';
-    const refs = fw.filter((s) => s !== z && (opt(s, 'src') === name || opt(s, 'dest') === name));
+    const refs = zoneRefs(fw, name);
     if (
       !confirm(
-        `Delete zone "${name}"${refs.length ? ` and ${refs.length} forwarding/rule entries that reference it` : ''}?`,
+        `Delete zone "${name}"${refs.length ? ` and the ${refs.length} forwardings, rules, port forwards and NAT rules that use it` : ''}?`,
       )
     )
       return false;
@@ -101,14 +93,15 @@ export function Zones() {
       title="Firewall zones"
       actions={
         <>
-          <Button onClick={() => setRuleset(true)}>Show active ruleset</Button>
+          <Button onClick={() => setRuleset(true)}>Show generated ruleset</Button>
           <Button kind="primary" onClick={() => setEditing('new')}>
             Add zone
           </Button>
         </>
       }
     >
-      <ErrorBox error={cfg.error} />
+      <ErrorBox error={cfg.error ?? env.error} />
+      <SnatMigration fw={fw} />
       {cfg.status === 'loading' ? (
         <Loading lines={8} />
       ) : (
@@ -204,199 +197,39 @@ export function Zones() {
             </p>
           )}
           {defaults && <Defaults key={defaults['.name']} s={defaults} />}
+          {env.data && !env.data.fw4 && <CustomRules />}
         </>
       )}
-      {editing && (
+      {editing && env.data && (
         <ZoneEditor
           s={editing === 'new' ? undefined : editing}
+          fw={fw}
+          network={network}
           zones={zones}
           ifaces={ifaces}
+          env={env.data}
           onDelete={editing === 'new' ? undefined : () => removeZone(editing)}
           onClose={() => setEditing(undefined)}
         />
       )}
-      {ruleset && <Ruleset onClose={() => setRuleset(false)} />}
+      {ruleset && env.data && <Ruleset fw4={env.data.fw4} onClose={() => setRuleset(false)} />}
     </Page>
   );
 }
 
-function Defaults(props: { s: Section }) {
-  const d = useDraft(options(props.s));
-  const dirty = JSON.stringify(d.draft) !== JSON.stringify(options(props.s));
-  return (
-    <Card
-      title="Default policies (traffic not covered by a zone)"
-      actions={
-        <AsyncButton
-          kind="primary"
-          small
-          disabled={!dirty}
-          onClick={() =>
-            attempt(() => uci.saveDiff('firewall', props.s['.name'], options(props.s), d.draft), 'Changes staged')
-          }
-        >
-          Save
-        </AsyncButton>
-      }
-    >
-      <div class="grid-2" style={{ gap: '0 24px' }}>
-        <div>
-          <Select
-            label="Default input"
-            value={d.str('input') || 'DROP'}
-            onChange={(v) => d.set('input', v)}
-            options={POLICIES}
-          />
-          <Select
-            label="Default output"
-            value={d.str('output') || 'DROP'}
-            onChange={(v) => d.set('output', v)}
-            options={POLICIES}
-          />
-          <Select
-            label="Default forward"
-            value={d.str('forward') || 'DROP'}
-            onChange={(v) => d.set('forward', v)}
-            options={POLICIES}
-          />
-        </div>
-        <div>
-          <Check
-            label="SYN-flood protection"
-            checked={d.flag('syn_flood')}
-            onChange={(v) => d.setFlag('syn_flood', v)}
-          />
-          <Check
-            label="Drop invalid packets"
-            checked={d.flag('drop_invalid')}
-            onChange={(v) => d.setFlag('drop_invalid', v)}
-          />
-          <Check
-            label="Software flow offloading"
-            checked={d.flag('flow_offloading')}
-            onChange={(v) => d.setFlag('flow_offloading', v)}
-            hint="Speeds up routing/NAT on slow CPUs."
-          />
-          {d.flag('flow_offloading') && (
-            <Check
-              label="Hardware flow offloading"
-              checked={d.flag('flow_offloading_hw')}
-              onChange={(v) => d.setFlag('flow_offloading_hw', v)}
-            />
-          )}
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-function ZoneEditor(props: {
-  s?: Section;
-  zones: Section[];
-  ifaces: string[];
-  onDelete?: () => Promise<boolean>;
-  onClose: () => void;
-}) {
-  const d = useDraft(props.s ? options(props.s) : { name: '', input: 'REJECT', output: 'ACCEPT', forward: 'REJECT' });
-  const name = d.str('name');
-  const taken = props.zones.some((z) => z !== props.s && opt(z, 'name') === name);
-  const errors = {
-    name: !/^[a-zA-Z_][\w]{0,10}$/.test(name)
-      ? 'Up to 11 letters, digits or underscores'
-      : taken && 'Zone name already exists',
-  };
-  return (
-    <Modal
-      title={props.s ? `Zone ${opt(props.s, 'name') ?? ''}` : 'Add zone'}
-      onClose={props.onClose}
-      footer={
-        <SaveFooter
-          onClose={props.onClose}
-          invalid={!!errors.name}
-          save={async () => {
-            const sec = props.s?.['.name'] ?? (await uci.add('firewall', 'zone', {}));
-            await uci.saveDiff('firewall', sec, props.s ? options(props.s) : {}, d.draft);
-          }}
-        >
-          {props.onDelete && (
-            <AsyncButton
-              kind="danger"
-              onClick={async () => {
-                if (await props.onDelete?.()) props.onClose();
-              }}
-            >
-              Delete zone
-            </AsyncButton>
-          )}
-          <span class="grow" />
-        </SaveFooter>
-      }
-    >
-      <Text
-        label="Name"
-        value={name}
-        onInput={(v) => d.set('name', v)}
-        error={name !== '' && errors.name}
-        hint={props.s ? 'Renaming does not update rules that reference the old name.' : undefined}
-      />
-      <div class="field">
-        <label>Covered interfaces</label>
-        <div class="row">
-          {props.ifaces.map((i) => (
-            <label class="check" key={i}>
-              <input
-                type="checkbox"
-                checked={d.arr('network').includes(i)}
-                onChange={(e) =>
-                  d.set(
-                    'network',
-                    e.currentTarget.checked ? [...d.arr('network'), i] : d.arr('network').filter((x) => x !== i),
-                  )
-                }
-              />
-              {i}
-            </label>
-          ))}
-        </div>
-      </div>
-      <Select
-        label="Input (to this router)"
-        value={d.str('input') || 'DROP'}
-        onChange={(v) => d.set('input', v)}
-        options={POLICIES}
-      />
-      <Select
-        label="Output (from this router)"
-        value={d.str('output') || 'DROP'}
-        onChange={(v) => d.set('output', v)}
-        options={POLICIES}
-      />
-      <Select
-        label="Forward (within zone)"
-        value={d.str('forward') || 'DROP'}
-        onChange={(v) => d.set('forward', v)}
-        options={POLICIES}
-      />
-      <Check
-        label="Masquerading (NAT)"
-        checked={d.flag('masq')}
-        onChange={(v) => d.setFlag('masq', v)}
-        hint="Usually enabled on the WAN zone only."
-      />
-      <Check label="MSS clamping" checked={d.flag('mtu_fix')} onChange={(v) => d.setFlag('mtu_fix', v)} />
-      <Check label="Log dropped/rejected traffic" checked={d.flag('log')} onChange={(v) => d.setFlag('log', v)} />
-    </Modal>
-  );
-}
-
-function Ruleset(props: { onClose: () => void }) {
+function Ruleset(props: { fw4: boolean; onClose: () => void }) {
+  const tool = props.fw4 ? '/sbin/fw4' : '/sbin/fw3';
   const rules = useData(async () => {
-    const r = await exec('/usr/sbin/fw4', ['print']);
-    if (r.code !== 0) throw new Error(r.stderr || 'fw4 print failed');
+    const r = await exec(tool, ['print']);
+    if (r.code !== 0) throw new Error(r.stderr || `${tool} print failed`);
     return r.stdout;
   });
   return (
-    <Modal title="Active nftables ruleset (fw4)" wide onClose={props.onClose}>
+    <Modal
+      title={props.fw4 ? 'Generated nftables ruleset (fw4 print)' : 'Generated iptables rules (fw3 print)'}
+      wide
+      onClose={props.onClose}
+    >
       <ErrorBox error={rules.error} />
       {rules.data !== undefined ? <Pre text={rules.data} /> : !rules.error && <Loading lines={10} />}
     </Modal>

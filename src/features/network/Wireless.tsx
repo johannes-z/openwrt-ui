@@ -1,141 +1,119 @@
 import { useState } from 'preact/hooks';
+import { useCanWrite } from '../../lib/access';
 import * as dev from '../../lib/device';
-import { useDraft } from '../../lib/draft';
-import { duration } from '../../lib/format';
+import { useFeatures } from '../../lib/features';
 import { useConfigs, useData } from '../../lib/hooks';
-import { call } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
 import { list, opt, options, type Section } from '../../lib/uci';
-import {
-  AsyncButton,
-  Badge,
-  Button,
-  Card,
-  Check,
-  Dot,
-  ErrorBox,
-  Loading,
-  Modal,
-  Page,
-  SaveFooter,
-  Select,
-  Switch,
-  Table,
-  Text,
-} from '../../ui/kit';
+import * as wifi from '../../lib/wifi';
+import { type ClientSecurity, formatBitrate, formatEncryption, formatFrequency, type IwInfo } from '../../lib/wifi';
+import { AsyncButton, Badge, Button, Card, Dot, ErrorBox, Facts, Loading, Page, Switch, Table } from '../../ui/kit';
 import { attempt } from '../../ui/toast';
-import { SignalBars } from '../../ui/SignalBars';
+import * as api from './wireless/api';
+import { IfaceEditor } from './wireless/IfaceEditor';
+import { activeMode, BAND_LABEL, ifaceMode, MODE_LABEL, parseEncryption } from './wireless/model';
+import { RadioEditor } from './wireless/RadioEditor';
+import { JoinDialog, ScanDialog } from './wireless/ScanDialog';
+import { type HostHints, type StationRow, Stations } from './wireless/Stations';
+import type { ScanResult } from './wireless/types';
 
-interface RadioStatus {
-  up: boolean;
-  interfaces: { section: string; ifname?: string }[];
+type Edit =
+  | { kind: 'radio'; radio: string }
+  | { kind: 'iface'; radio: string; section?: string }
+  | { kind: 'scan'; radio: string }
+  | { kind: 'join'; radio: string; bss: ScanResult };
+
+async function loadLive(wireless: uci.Section[], wps: boolean) {
+  const status = await api.wirelessStatus();
+  const ifaces = Object.values(status).flatMap((r) => r.interfaces.filter((i) => i.ifname));
+  const radios = Object.keys(status);
+  const sectionOf = (name: string) => wireless.find((s) => s['.name'] === name);
+  const [radioInfo, ifaceInfo, leases, neigh4, neigh6] = await Promise.all([
+    Promise.all(radios.map((r) => wifi.iwinfo(r))),
+    Promise.all(
+      ifaces.map(async (i) => {
+        const ifname = i.ifname ?? '';
+        const sec = sectionOf(i.section);
+        const ap = (opt(sec, 'mode') ?? 'ap') === 'ap';
+        const [info, assoc, security, wpsState] = await Promise.all([
+          wifi.iwinfo(ifname),
+          wifi.assoclist(ifname),
+          ap ? wifi.clientSecurity(ifname) : Promise.resolve(new Map<string, ClientSecurity>()),
+          wps && ap && uci.bool(sec, 'wps_pushbutton') ? wifi.wpsStatus(ifname) : Promise.resolve(undefined),
+        ]);
+        return { section: i.section, ifname, info, assoc, security, wps: wpsState, ap };
+      }),
+    ),
+    dev.leases(),
+    dev.neighbors(),
+    api.neighbors6(),
+  ]);
+  return {
+    status,
+    radioInfo: new Map(radios.map((r, i) => [r, radioInfo[i]])),
+    ifaces: ifaceInfo,
+    hosts: {
+      name: new Map(leases.filter((l) => l.hostname).map((l) => [l.mac, l.hostname])),
+      ipv4: new Map([
+        ...neigh4.map((n): [string, string] => [n.mac, n.ip]),
+        ...leases.map((l): [string, string] => [l.mac, l.ip]),
+      ]),
+      ipv6: neigh6,
+    } satisfies HostHints,
+  };
 }
 
-const ENCRYPTION: [string, string][] = [
-  ['sae-mixed', 'WPA2/WPA3 Personal (recommended)'],
-  ['sae', 'WPA3 Personal'],
-  ['psk2', 'WPA2 Personal'],
-  ['psk-mixed', 'WPA/WPA2 Personal'],
-  ['owe', 'Enhanced Open (OWE)'],
-  ['none', 'Open (no encryption)'],
-];
-
-const CHANNELS: Record<string, string[]> = {
-  '2g': ['auto', ...Array.from({ length: 13 }, (_, i) => String(i + 1))],
-  '5g': [
-    'auto',
-    '36',
-    '40',
-    '44',
-    '48',
-    '52',
-    '56',
-    '60',
-    '64',
-    '100',
-    '104',
-    '108',
-    '112',
-    '116',
-    '120',
-    '124',
-    '128',
-    '132',
-    '136',
-    '140',
-    '149',
-    '153',
-    '157',
-    '161',
-    '165',
-  ],
-  '6g': [
-    'auto',
-    '1',
-    '5',
-    '9',
-    '13',
-    '17',
-    '21',
-    '25',
-    '29',
-    '33',
-    '37',
-    '41',
-    '45',
-    '49',
-    '53',
-    '57',
-    '61',
-    '65',
-    '69',
-    '73',
-    '77',
-    '81',
-    '85',
-    '89',
-    '93',
-  ],
-};
-
-const HTMODES: Record<string, string[]> = {
-  '2g': ['HT20', 'HT40', 'HE20', 'HE40'],
-  '5g': ['HT20', 'HT40', 'VHT20', 'VHT40', 'VHT80', 'VHT160', 'HE20', 'HE40', 'HE80', 'HE160'],
-  '6g': ['HE20', 'HE40', 'HE80', 'HE160', 'EHT320'],
-};
-
-const BAND_LABEL: Record<string, string> = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
-
 export function Wireless() {
-  const cfg = useConfigs('wireless', 'network');
-  const live = useData(
-    async () => {
-      const [status, stations, leases] = await Promise.all([
-        call<Record<string, RadioStatus>>('owui', 'wirelessStatus'),
-        dev.stations(),
-        dev.leases(),
-      ]);
-      return { status, stations, leases };
-    },
-    [],
-    5000,
-  );
-  const [edit, setEdit] = useState<{ kind: 'radio'; s: Section } | { kind: 'iface'; s?: Section; radio: string }>();
-  const [scan, setScan] = useState<string>();
-
+  const cfg = useConfigs('wireless', 'network', 'firewall', 'system');
+  const feats = useFeatures();
+  const canWrite = useCanWrite() === true;
   const w = cfg.data?.wireless ?? [];
+  const f = feats.data;
+  const wps = f?.hostapd?.has('wps') === true;
+  const live = useData(() => loadLive(w, wps), [cfg.data, wps], 5000);
+  const [edit, setEdit] = useState<Edit>();
+  const [restarting, setRestarting] = useState<string>();
+
   const radios = w.filter((s) => s['.type'] === 'wifi-device');
-  const ifname = (sec: string) =>
-    Object.values(live.data?.status ?? {})
-      .flatMap((r) => r.interfaces)
-      .find((i) => i.section === sec)?.ifname;
-  const hostOf = new Map(live.data?.leases.map((l) => [l.mac, l.hostname]));
-  const toggle = (s: Section, on: boolean) =>
-    attempt(() => uci.set('wireless', s['.name'], { disabled: on ? null : '1' }));
+  const ifaceLive = (sec: string) => live.data?.ifaces.find((i) => i.section === sec);
+  const close = () => setEdit(undefined);
+
+  // LuCI's network_updown: enabling a network also enables its radio; disabling the last one disables the radio.
+  const toggleIface = (s: Section, on: boolean) =>
+    attempt(async () => {
+      const radio = opt(s, 'device') ?? '';
+      if (on) {
+        await uci.set('wireless', s['.name'], { disabled: null });
+        await uci.set('wireless', radio, { disabled: null });
+        return;
+      }
+      await uci.set('wireless', s['.name'], { disabled: '1' });
+      const others = w.filter(
+        (x) => x['.type'] === 'wifi-iface' && opt(x, 'device') === radio && x['.name'] !== s['.name'],
+      );
+      if (others.every((x) => uci.bool(x, 'disabled'))) await uci.set('wireless', radio, { disabled: '1' });
+    });
+  const toggleRadio = (r: Section, on: boolean) =>
+    attempt(() => uci.set('wireless', r['.name'], { disabled: on ? null : '1' }));
+  const restart = (radio: string) => {
+    setRestarting(radio);
+    return attempt(() => api.restartRadio(radio), `Radio ${radio} restarted`).finally(() => {
+      setRestarting(undefined);
+      live.reload();
+    });
+  };
+
+  const stationRows: StationRow[] = (live.data?.ifaces ?? []).flatMap((i) => {
+    const section = w.find((s) => s['.name'] === i.section);
+    if (!section) return [];
+    return i.assoc.map((a) => ({ ...a, ifname: i.ifname, section, ap: i.ap, security: i.security.get(a.mac) }));
+  });
+  const radioSec = (name: string) => radios.find((r) => r['.name'] === name);
+  const editRadio = edit && 'radio' in edit ? radioSec(edit.radio) : undefined;
 
   return (
     <Page title="Wireless">
-      <ErrorBox error={cfg.error ?? live.error} />
+      <ErrorBox error={cfg.error ?? live.error ?? feats.error} />
       {cfg.status === 'loading' && <Loading lines={6} />}
       {radios.length === 0 && cfg.status === 'ready' && (
         <Card>
@@ -143,41 +121,73 @@ export function Wireless() {
         </Card>
       )}
       {radios.map((r) => {
-        const band = opt(r, 'band') ?? '2g';
-        const ifaces = w.filter((s) => s['.type'] === 'wifi-iface' && opt(s, 'device') === r['.name']);
-        const st = live.data?.status[r['.name']];
+        const name = r['.name'];
+        const band = opt(r, 'band') ?? (/a/.test(opt(r, 'hwmode') ?? '') ? '5g' : '2g');
+        const ifaces = w.filter((s) => s['.type'] === 'wifi-iface' && opt(s, 'device') === name);
+        const st = live.data?.status[name];
+        const info = live.data?.radioInfo.get(name);
+        const first = ifaces.map((s) => ifaceLive(s['.name'])?.info).find((i): i is IwInfo => !!i?.channel);
         return (
           <Card
-            key={r['.name']}
+            key={name}
             title={
               <span class="row">
                 <Dot on={!!st?.up} />
-                {r['.name']} <Badge tone="info">{BAND_LABEL[band] ?? band}</Badge>
+                {name} <Badge tone="info">{BAND_LABEL[band] ?? band}</Badge>
+                {info?.hardware?.name && (
+                  <span class="muted small">
+                    {info.hardware.name} 802.11{info.hwmodes_text ?? info.hwmodes?.join('/') ?? ''}
+                  </span>
+                )}
               </span>
             }
             actions={
               <>
-                <span class="muted small">
-                  ch {opt(r, 'channel') ?? 'auto'} · {opt(r, 'htmode') ?? ''} ·{' '}
-                  {opt(r, 'txpower') ? `${opt(r, 'txpower')} dBm` : 'default power'} · {opt(r, 'country') ?? '00'}
-                </span>
-                <Switch label="Radio enabled" checked={!uci.bool(r, 'disabled')} onChange={(v) => void toggle(r, v)} />
-                <Button
-                  small
-                  onClick={() => setScan(ifaces.map((i) => ifname(i['.name'])).find(Boolean))}
-                  disabled={!st?.up}
-                >
+                <Switch
+                  label="Radio enabled"
+                  checked={!uci.bool(r, 'disabled')}
+                  onChange={(v) => void toggleRadio(r, v)}
+                />
+                {canWrite && (
+                  <AsyncButton
+                    small
+                    onClick={() => restart(name)}
+                    disabled={restarting === name}
+                    title="Restart radio interface"
+                  >
+                    {restarting === name ? 'Restarting…' : 'Restart'}
+                  </AsyncButton>
+                )}
+                <Button small onClick={() => setEdit({ kind: 'scan', radio: name })} title="Find and join network">
                   Scan
                 </Button>
-                <Button small onClick={() => setEdit({ kind: 'radio', s: r })}>
+                <Button small onClick={() => setEdit({ kind: 'radio', radio: name })}>
                   Radio settings
                 </Button>
-                <Button small kind="primary" onClick={() => setEdit({ kind: 'iface', radio: r['.name'] })}>
+                <Button small kind="primary" onClick={() => setEdit({ kind: 'iface', radio: name })}>
                   Add network
                 </Button>
               </>
             }
           >
+            <div class="small muted wifi-radio-status">
+              {!live.data ? (
+                <Loading lines={1} />
+              ) : st?.up && first ? (
+                <Facts
+                  items={[
+                    ['Channel', `${first.channel ?? '?'} (${formatFrequency(first.frequency ?? 0)})`],
+                    ['Width', opt(r, 'htmode') ?? 'legacy'],
+                    ['Bitrate', formatBitrate(first.bitrate ?? 0)],
+                    first.txpower !== undefined && ['Tx power', `${first.txpower} dBm`],
+                    first.noise !== undefined && ['Noise', `${first.noise} dBm`],
+                    ['Country', first.country ?? opt(r, 'country') ?? '?'],
+                  ]}
+                />
+              ) : (
+                <em>{restarting === name ? 'Device is restarting…' : 'Device is not active'}</em>
+              )}
+            </div>
             <Table
               rows={ifaces}
               rowKey={(s) => s['.name']}
@@ -190,8 +200,8 @@ export function Wireless() {
                   render: (s) => (
                     <Switch
                       label="Network enabled"
-                      checked={!uci.bool(s, 'disabled')}
-                      onChange={(v) => void toggle(s, v)}
+                      checked={!uci.bool(s, 'disabled') && !uci.bool(r, 'disabled')}
+                      onChange={(v) => void toggleIface(s, v)}
                     />
                   ),
                 },
@@ -200,7 +210,7 @@ export function Wireless() {
                   label: 'SSID',
                   render: (s) => (
                     <span class="row">
-                      <b>{opt(s, 'ssid')}</b>
+                      <b>{opt(s, 'mode') === 'mesh' ? opt(s, 'mesh_id') : opt(s, 'ssid')}</b>
                       {uci.bool(s, 'hidden') && <Badge>hidden</Badge>}
                     </span>
                   ),
@@ -208,8 +218,12 @@ export function Wireless() {
                 {
                   key: 'mode',
                   label: 'Mode',
-                  render: (s) =>
-                    ({ ap: 'Access point', sta: 'Client', mesh: 'Mesh' })[opt(s, 'mode') ?? 'ap'] ?? opt(s, 'mode'),
+                  render: (s) => {
+                    const i = ifaceLive(s['.name'])?.info;
+                    return i?.mode && i.mode !== 'Unknown'
+                      ? activeMode(i.mode, ifaceMode(options(s)))
+                      : MODE_LABEL[ifaceMode(options(s))];
+                  },
                 },
                 {
                   key: 'net',
@@ -219,277 +233,142 @@ export function Wireless() {
                 {
                   key: 'enc',
                   label: 'Security',
-                  render: (s) =>
-                    opt(s, 'encryption') === 'none' ? (
-                      <Badge tone="warn">open</Badge>
-                    ) : (
-                      <Badge tone="ok">
-                        {ENCRYPTION.find(([e]) => e === opt(s, 'encryption'))?.[1] ?? opt(s, 'encryption')}
-                      </Badge>
-                    ),
+                  render: (s) => {
+                    const i = ifaceLive(s['.name'])?.info;
+                    if (i?.encryption)
+                      return i.encryption.enabled ? formatEncryption(i.encryption) : <Badge tone="warn">open</Badge>;
+                    const base = parseEncryption(opt(s, 'encryption') ?? 'none').base;
+                    return base === 'none' ? <Badge tone="warn">open</Badge> : base;
+                  },
                 },
                 {
-                  key: 'cl',
-                  label: 'Clients',
-                  render: (s) => live.data?.stations.filter((x) => x.ifname === ifname(s['.name'])).length ?? '—',
+                  key: 'status',
+                  label: 'Status',
+                  render: (s) => (
+                    <IfaceStatus
+                      loaded={live.data !== undefined}
+                      live={ifaceLive(s['.name'])}
+                      disabled={uci.bool(s, 'disabled') || uci.bool(r, 'disabled')}
+                    />
+                  ),
                 },
                 {
                   key: 'act',
                   label: '',
                   class: 'actions',
-                  render: (s) => (
-                    <>
-                      <Button small onClick={() => setEdit({ kind: 'iface', s, radio: r['.name'] })}>
-                        Edit
-                      </Button>{' '}
-                      <AsyncButton
-                        small
-                        kind="danger"
-                        onClick={() =>
-                          confirm(`Delete network "${opt(s, 'ssid') ?? ''}"?`)
-                            ? attempt(() => uci.remove('wireless', s['.name']))
-                            : Promise.resolve()
-                        }
-                      >
-                        Delete
-                      </AsyncButton>
-                    </>
-                  ),
+                  render: (s) => {
+                    const l = ifaceLive(s['.name']);
+                    return (
+                      <span class="row nowrap">
+                        {l?.wps !== undefined && canWrite && (
+                          <AsyncButton
+                            small
+                            title={`WPS status: ${l.wps}`}
+                            onClick={() =>
+                              attempt(() =>
+                                l.wps === 'Active' ? api.wpsCancel(l.ifname) : api.wpsStart(l.ifname),
+                              ).then(live.reload)
+                            }
+                          >
+                            {l.wps === 'Active' ? 'Stop WPS' : 'Start WPS'}
+                          </AsyncButton>
+                        )}
+                        {l && (
+                          <a class="btn sm" href={`#/metrics?tab=wireless&dev=${encodeURIComponent(l.ifname)}`}>
+                            Graph
+                          </a>
+                        )}
+                        <Button small onClick={() => setEdit({ kind: 'iface', radio: name, section: s['.name'] })}>
+                          Edit
+                        </Button>
+                        <AsyncButton
+                          small
+                          kind="danger"
+                          onClick={() =>
+                            confirm(`Delete network "${opt(s, 'ssid') ?? s['.name']}"?`)
+                              ? attempt(() => uci.remove('wireless', s['.name']))
+                              : Promise.resolve()
+                          }
+                        >
+                          Delete
+                        </AsyncButton>
+                      </span>
+                    );
+                  },
                 },
               ]}
             />
           </Card>
         );
       })}
-      <Card title="Connected clients">
-        <Table
-          rows={live.data?.stations ?? []}
-          rowKey={(s) => s.ifname + s.mac}
-          initialSort="host"
-          empty="No clients connected."
-          columns={[
-            {
-              key: 'host',
-              label: 'Host',
-              render: (s) => hostOf.get(s.mac) || <span class="muted">unknown</span>,
-              sort: (s) => hostOf.get(s.mac) || 'zzz',
-            },
-            { key: 'mac', label: 'MAC', render: (s) => <code>{s.mac}</code> },
-            {
-              key: 'ssid',
-              label: 'Network',
-              render: (s) =>
-                opt(
-                  w.find((x) => ifname(x['.name']) === s.ifname),
-                  'ssid',
-                ) ?? s.ifname,
-            },
-            { key: 'sig', label: 'Signal', render: (s) => <SignalBars dbm={s.signal} />, sort: (s) => -s.signal },
-            {
-              key: 'rate',
-              label: 'Rate ↓/↑',
-              render: (s) => `${(s.rx.rate / 1000).toFixed(0)} / ${(s.tx.rate / 1000).toFixed(0)} Mbit/s`,
-            },
-            {
-              key: 'time',
-              label: 'Connected',
-              render: (s) => (s.connected_time !== undefined ? duration(s.connected_time) : '—'),
-              sort: (s) => s.connected_time ?? 0,
-            },
-          ]}
-        />
-      </Card>
-      {edit?.kind === 'radio' && <RadioEditor s={edit.s} onClose={() => setEdit(undefined)} />}
-      {edit?.kind === 'iface' && cfg.data && (
-        <IfaceEditor
-          s={edit.s}
+      <Stations
+        rows={live.data && stationRows}
+        hosts={live.data?.hosts ?? { name: new Map(), ipv4: new Map(), ipv6: new Map() }}
+        canWrite={canWrite}
+        hostapd={f?.hostapd !== undefined}
+      />
+      {edit?.kind === 'radio' && editRadio && f && <RadioEditor s={editRadio} features={f} onClose={close} />}
+      {edit?.kind === 'iface' &&
+        editRadio &&
+        f &&
+        cfg.data &&
+        (edit.section === undefined || w.some((s) => s['.name'] === edit.section)) && (
+          <IfaceEditor
+            s={w.find((s) => s['.name'] === edit.section)}
+            radio={editRadio}
+            wireless={w}
+            network={cfg.data.network}
+            timezone={
+              opt(
+                cfg.data.system.find((s) => s['.type'] === 'system'),
+                'timezone',
+              ) ?? ''
+            }
+            features={f}
+            canWrite={canWrite}
+            ifname={edit.section ? ifaceLive(edit.section)?.ifname : undefined}
+            hosts={[...(live.data?.hosts.name ?? new Map<string, string>())]}
+            onClose={close}
+          />
+        )}
+      {edit?.kind === 'scan' && (
+        <ScanDialog
           radio={edit.radio}
-          networks={cfg.data.network
-            .filter((s) => s['.type'] === 'interface' && s['.name'] !== 'loopback')
-            .map((s) => s['.name'])}
-          onClose={() => setEdit(undefined)}
+          onClose={close}
+          onJoin={(bss) => setEdit({ kind: 'join', radio: edit.radio, bss })}
         />
       )}
-      {scan && <ScanDialog device={scan} onClose={() => setScan(undefined)} />}
+      {edit?.kind === 'join' && editRadio && cfg.data && (
+        <JoinDialog
+          bss={edit.bss}
+          radio={editRadio}
+          wireless={w}
+          network={cfg.data.network}
+          firewall={cfg.data.firewall}
+          onJoined={(section) => setEdit({ kind: 'iface', radio: edit.radio, section })}
+          onClose={close}
+        />
+      )}
     </Page>
   );
 }
 
-function RadioEditor(props: { s: Section; onClose: () => void }) {
-  const d = useDraft(options(props.s));
-  const band = d.str('band') || '2g';
+function IfaceStatus(props: {
+  loaded: boolean;
+  live?: { info?: IwInfo; assoc: unknown[]; ap: boolean };
+  disabled: boolean;
+}) {
+  const i = props.live?.info;
+  if (!props.loaded) return <Loading lines={2} />;
+  if (props.disabled || !wifi.isAssociated(i))
+    return <em class="muted small">{props.disabled ? 'Wireless is disabled' : 'Wireless is not associated'}</em>;
   return (
-    <Modal
-      title={`Radio ${props.s['.name']}`}
-      onClose={props.onClose}
-      footer={
-        <SaveFooter
-          onClose={props.onClose}
-          save={() => uci.saveDiff('wireless', props.s['.name'], options(props.s), d.draft)}
-        />
-      }
-    >
-      <Select
-        label="Band"
-        value={band}
-        onChange={(v) => {
-          d.set('band', v);
-          d.set('channel', 'auto');
-          d.set('htmode', HTMODES[v]?.at(-1) ?? '');
-        }}
-        options={Object.keys(CHANNELS).map((b) => [b, BAND_LABEL[b] ?? b])}
-      />
-      <Select
-        label="Channel"
-        value={d.str('channel') || 'auto'}
-        onChange={(v) => d.set('channel', v)}
-        options={(CHANNELS[band] ?? []).map((c) => [c, c])}
-      />
-      <Select
-        label="Width / mode"
-        value={d.str('htmode')}
-        onChange={(v) => d.set('htmode', v)}
-        options={(HTMODES[band] ?? []).map((m) => [m, `${m} (${m.replace(/\D/g, '')} MHz)`])}
-      />
-      <Text
-        label="Transmit power (dBm)"
-        value={d.str('txpower')}
-        onInput={(v) => d.set('txpower', v)}
-        placeholder="driver default"
-      />
-      <Text
-        label="Country code"
-        value={d.str('country')}
-        onInput={(v) => d.set('country', v.toUpperCase())}
-        placeholder="e.g. US, DE"
-        hint="Determines legal channels and power limits."
-      />
-      <Select
-        label="Cell density"
-        value={d.str('cell_density') || '0'}
-        onChange={(v) => d.set('cell_density', v)}
-        options={[
-          ['0', 'Disabled'],
-          ['1', 'Normal'],
-          ['2', 'High'],
-          ['3', 'Very high'],
-        ]}
-      />
-    </Modal>
-  );
-}
-
-function IfaceEditor(props: { s?: Section; radio: string; networks: string[]; onClose: () => void }) {
-  const d = useDraft(
-    props.s
-      ? options(props.s)
-      : { device: props.radio, mode: 'ap', network: 'lan', encryption: 'sae-mixed', ssid: 'OpenWrt' },
-  );
-  const enc = d.str('encryption') || 'none';
-  const needsKey = !['none', 'owe'].includes(enc);
-  const errors = {
-    ssid: !d.str('ssid') || d.str('ssid').length > 32 ? 'SSID must be 1–32 characters' : undefined,
-    key: needsKey && (d.str('key').length < 8 || d.str('key').length > 63) && 'Password must be 8–63 characters',
-  };
-  const invalid = Object.values(errors).some(Boolean);
-  const save = async () => {
-    const after = { ...d.draft, key: needsKey ? d.str('key') : '' };
-    const sec = props.s?.['.name'] ?? (await uci.add('wireless', 'wifi-iface', {}));
-    await uci.saveDiff('wireless', sec, props.s ? options(props.s) : {}, after);
-  };
-  return (
-    <Modal
-      title={props.s ? `Wireless network ${opt(props.s, 'ssid') ?? ''}` : 'Add wireless network'}
-      onClose={props.onClose}
-      footer={<SaveFooter onClose={props.onClose} invalid={invalid} save={save} />}
-    >
-      <Text label="SSID" value={d.str('ssid')} onInput={(v) => d.set('ssid', v)} error={errors.ssid} />
-      <Select
-        label="Mode"
-        value={d.str('mode') || 'ap'}
-        onChange={(v) => d.set('mode', v)}
-        options={[
-          ['ap', 'Access point'],
-          ['sta', 'Client (connect to another network)'],
-          ['mesh', '802.11s mesh'],
-        ]}
-      />
-      <Select
-        label="Network"
-        value={d.arr('network')[0] ?? ''}
-        onChange={(v) => d.set('network', v)}
-        options={[['', '— none —'], ...props.networks.map((n): [string, string] => [n, n])]}
-        hint="The interface this Wi-Fi network bridges into."
-      />
-      <Select label="Security" value={enc} onChange={(v) => d.set('encryption', v)} options={ENCRYPTION} />
-      {needsKey && (
-        <Text label="Password" password value={d.str('key')} onInput={(v) => d.set('key', v)} error={errors.key} />
-      )}
-      {enc === 'none' && <div class="warnbox">Anyone nearby can join and read unencrypted traffic.</div>}
-      {d.str('mode') !== 'sta' && (
-        <>
-          <Check label="Hide SSID" checked={d.flag('hidden')} onChange={(v) => d.setFlag('hidden', v)} />
-          <Check
-            label="Isolate clients"
-            checked={d.flag('isolate')}
-            onChange={(v) => d.setFlag('isolate', v)}
-            hint="Clients on this network cannot reach each other."
-          />
-          <Check
-            label="Fast roaming (802.11r)"
-            checked={d.flag('ieee80211r')}
-            onChange={(v) => d.setFlag('ieee80211r', v)}
-          />
-        </>
-      )}
-    </Modal>
-  );
-}
-
-interface ScanResult {
-  ssid?: string;
-  bssid: string;
-  channel: number;
-  signal: number;
-  encryption?: { enabled: boolean; description?: string };
-}
-
-function ScanDialog(props: { device: string; onClose: () => void }) {
-  const res = useData(() => call<{ results: ScanResult[] }>('iwinfo', 'scan', { device: props.device }));
-  return (
-    <Modal
-      title={`Nearby networks (${props.device})`}
-      wide
-      onClose={props.onClose}
-      footer={<Button onClick={res.reload}>Rescan</Button>}
-    >
-      <ErrorBox error={res.error} />
-      {res.status === 'loading' ? (
-        <Loading lines={5} />
-      ) : (
-        <Table
-          rows={res.data?.results ?? []}
-          rowKey={(r) => r.bssid}
-          initialSort="signal"
-          columns={[
-            {
-              key: 'ssid',
-              label: 'SSID',
-              render: (r) => r.ssid || <span class="muted">hidden</span>,
-              sort: (r) => r.ssid ?? '',
-            },
-            { key: 'bssid', label: 'BSSID', render: (r) => <code>{r.bssid}</code> },
-            { key: 'ch', label: 'Channel', render: (r) => r.channel, sort: (r) => r.channel },
-            { key: 'signal', label: 'Signal', render: (r) => <SignalBars dbm={r.signal} />, sort: (r) => -r.signal },
-            {
-              key: 'enc',
-              label: 'Security',
-              render: (r) =>
-                r.encryption?.enabled ? (r.encryption.description ?? 'encrypted') : <Badge tone="warn">open</Badge>,
-            },
-          ]}
-        />
-      )}
-    </Modal>
+    <span class="small">
+      <code>{i.bssid}</code>
+      <br />
+      {props.live?.ap
+        ? `${props.live.assoc.length} client${props.live.assoc.length === 1 ? '' : 's'}`
+        : `${i.signal ?? '?'}${i.noise ? `/${i.noise}` : ''} dBm`}
+    </span>
   );
 }

@@ -7,9 +7,18 @@ import {
   describeShadow,
   groupForwards,
   groupRules,
+  logTables,
+  logValue,
+  offloadType,
   reach,
-  reorderedPrefix,
   shadowedRules,
+  snatToNat,
+  synflood,
+  withOffload,
+  withSynflood,
+  zonePolicy,
+  zoneRefs,
+  zoneRenameChanges,
 } from './model';
 
 test('describes port forwards, including redirects to the router itself', () => {
@@ -139,22 +148,6 @@ test('computes who may reach whom from forwardings, rules and port forwards', ()
   expect(anyZoneRules(fw).map((r) => r.name)).toEqual(['Ping']);
 });
 
-test('moves a rule to the drop target among its siblings and returns only the changed prefix', () => {
-  const s = (name: string, type = 'rule'): Section => ({
-    '.type': type,
-    '.name': name,
-    '.anonymous': true,
-    '.index': 0,
-  });
-  const zone = s('z', 'zone');
-  const [a, b, c, d, other] = [s('a'), s('b'), s('c'), s('d'), s('x')];
-  const all = [zone, a, other, b, c, d];
-  const group = [a, b, c, d];
-  expect(reorderedPrefix(all, group, d, b)).toEqual(['z', 'a', 'x', 'd', 'b', 'c']);
-  expect(reorderedPrefix(all, group, a, c)).toEqual(['z', 'b', 'x', 'c', 'a']);
-  expect(reorderedPrefix(all, group, c, c)).toEqual([]);
-});
-
 test('finds rules that an earlier rule already decides completely', () => {
   const r = (name: string, src: string, dest: string | undefined, opts: Record<string, string | string[]>) => ({
     ...rule(name, src, dest),
@@ -207,5 +200,141 @@ test('explains why a rule never matches', () => {
   );
   expect(describeShadow(sec('b', 'lan', 'ACCEPT'), sec('a', '*', 'DROP'))).toBe(
     'Never matches: "a" (Drop, any zone → this router) is checked first and catches all of this traffic. Narrow "a", or delete this rule.',
+  );
+});
+
+const sec = (type: string, name: string, opts: Record<string, string | string[]>): Section => ({
+  '.type': type,
+  '.name': name,
+  '.anonymous': true,
+  '.index': 0,
+  ...opts,
+});
+
+test('renames a zone everywhere it is referenced and finds what deleting it removes', () => {
+  const fw = [
+    sec('zone', 'z', { name: 'iot' }),
+    sec('zone', 'l', { name: 'lan' }),
+    sec('forwarding', 'f', { src: 'iot', dest: 'wan' }),
+    sec('rule', 'r', { src: 'lan', dest: 'iot' }),
+    sec('redirect', 'p', { src: 'wan', dest: 'iot', reflection_zone: ['lan', 'iot'] }),
+    sec('nat', 'n', { src: 'iot' }),
+    sec('ipset', 'i', { name: 'iot' }),
+  ];
+  expect(zoneRenameChanges(fw, 'iot', 'things')).toEqual([
+    ['z', { name: 'things' }],
+    ['f', { src: 'things' }],
+    ['r', { dest: 'things' }],
+    ['p', { dest: 'things', reflection_zone: ['lan', 'things'] }],
+    ['n', { src: 'things' }],
+  ]);
+  expect(zoneRefs(fw, 'iot').map((s) => s['.name'])).toEqual(['f', 'r', 'p', 'n']);
+});
+
+test('converts a legacy SNAT redirect into a NAT rule', () => {
+  expect(
+    snatToNat(
+      sec('redirect', 'x', {
+        name: 'old',
+        target: 'SNAT',
+        src: 'lan',
+        dest: 'wan',
+        src_dip: '203.0.113.9',
+        src_dport: '1000',
+        reflection: '0',
+        proto: 'tcp',
+      }),
+    ),
+  ).toEqual({ name: 'old', target: 'SNAT', src: 'wan', snat_ip: '203.0.113.9', snat_port: '1000', proto: 'tcp' });
+});
+
+test('maps zone log tables, offloading type and SYN-flood protection to their options', () => {
+  expect(logTables('3')).toEqual(['filter', 'mangle']);
+  expect(logTables('1')).toEqual(['filter']);
+  expect(logTables(undefined)).toEqual([]);
+  expect(logValue(['mangle'])).toBe('2');
+  expect(logValue([])).toBe('');
+  expect(offloadType({ flow_offloading: '1', flow_offloading_hw: '1' })).toBe('2');
+  expect(offloadType({ flow_offloading_hw: '1' })).toBe('0');
+  expect(withOffload({ input: 'REJECT', flow_offloading: '1', flow_offloading_hw: '1' }, '1')).toEqual({
+    input: 'REJECT',
+    flow_offloading: '1',
+    flow_offloading_hw: '',
+  });
+  expect(synflood({ syn_flood: '1' })).toBe(true);
+  expect(synflood({ syn_flood: '1', synflood_protect: '0' })).toBe(false);
+  expect(withSynflood({ syn_flood: '1' }, true)).toEqual({ syn_flood: '', synflood_protect: '1' });
+});
+
+test('describes targets, extra matches and time restrictions', () => {
+  expect(describeRule(sec('rule', 'm', { src: 'lan', target: 'MARK', set_xmark: '0x10', proto: 'all' }), false)).toBe(
+    'Mark any traffic (XOR mark 0x10)',
+  );
+  expect(
+    describeRule(
+      sec('rule', 't', {
+        src: 'lan',
+        dest: 'wan',
+        target: 'REJECT',
+        proto: ['tcp', '47'],
+        limit: '10/minute',
+        weekdays: 'Mon Tue',
+        start_time: '08:00:00',
+        ipset: 'kids',
+      }),
+      false,
+    ),
+  ).toBe('Reject TCP, GRE; ipset kids, limit 10/minute, only Mon Tue 08:00:00-23:59:59');
+});
+
+test('shadow detection treats negations, ranges and protocol numbers conservatively', () => {
+  const fw = [
+    sec('rule', 'tcp-num', { src: 'lan', target: 'DROP', proto: '6' }),
+    sec('rule', 'tcp-name', { src: 'lan', target: 'ACCEPT', proto: 'tcp', dest_port: '22' }),
+    sec('rule', 'not-ssh', { src: 'wan', target: 'DROP', proto: 'tcp', dest_port: '!22' }),
+    sec('rule', 'ssh', { src: 'wan', target: 'ACCEPT', proto: 'tcp', dest_port: '22' }),
+    sec('rule', 'range', { src: 'guest', target: 'DROP', src_ip: '192.168.3.10-192.168.3.20', limit_burst: '5' }),
+    sec('rule', 'in-range', { src: 'guest', target: 'ACCEPT', src_ip: '192.168.3.10-192.168.3.20' }),
+    sec('rule', 'dev', { src: 'iot', target: 'DROP', proto: 'all', device: 'eth1', direction: 'in' }),
+    sec('rule', 'after-dev', { src: 'iot', target: 'ACCEPT', proto: 'udp' }),
+  ];
+  const by = (name: string) => shadowedRules(fw).get(name)?.['.name'];
+  expect(by('tcp-name')).toBe('tcp-num');
+  expect(by('ssh')).toBeUndefined();
+  expect(by('in-range')).toBe('range');
+  expect(by('after-dev')).toBeUndefined();
+});
+
+test('zones without their own policy use the global defaults', () => {
+  const fw = [
+    sec('defaults', 'd', { input: 'ACCEPT', forward: 'reject' }),
+    sec('zone', 'z', { name: 'lab', network: ['lab'] }),
+  ];
+  expect(zonePolicy(fw, fw[1], 'input')).toBe('ACCEPT');
+  expect(zonePolicy(fw, fw[1], 'output')).toBe('DROP');
+  expect(reach(fw, [], 'lab', '')).toEqual({ kind: 'yes', except: [] });
+  expect(reach(fw, [], 'lab', 'lab')).toEqual({ kind: 'self', forward: 'REJECT' });
+});
+
+test('negated MACs never cover and the family option is normalised', () => {
+  const fw = [
+    sec('rule', 'not-two', {
+      src: 'lan',
+      target: 'DROP',
+      proto: 'all',
+      src_mac: ['!aa:bb:cc:00:00:01', '!aa:bb:cc:00:00:02'],
+    }),
+    sec('rule', 'one', { src: 'lan', target: 'ACCEPT', proto: 'all', src_mac: ['!aa:bb:cc:00:00:01'] }),
+    sec('rule', 'v6-only', { src: 'wan', target: 'DROP', proto: 'all', family: '6' }),
+    sec('rule', 'v4-host', { src: 'wan', target: 'ACCEPT', proto: 'all', src_ip: '198.51.100.7' }),
+  ];
+  const by = (name: string) => shadowedRules(fw).get(name)?.['.name'];
+  expect(by('one')).toBeUndefined();
+  expect(by('v4-host')).toBeUndefined();
+});
+
+test('labels an unset protocol with the firewall default', () => {
+  expect(describeRule(sec('rule', 'u', { src: 'lan', target: 'ACCEPT', dest_port: '8080' }), false)).toBe(
+    'Allow TCP, UDP to port 8080',
   );
 });

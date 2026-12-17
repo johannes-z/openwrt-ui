@@ -1,6 +1,19 @@
-import type { Lease, Neighbor, Station } from '../../lib/device';
-import { inSubnet, intToIp4, ip4ToInt, maskToPrefix, normMac, parseCidr4, subnet, type Subnet4 } from '../../lib/net';
-import { bool, list, opt, type Section } from '../../lib/uci';
+import type { Lease, Lease6, Neighbor, Station } from '../../lib/device';
+import {
+  inSubnet,
+  intToIp4,
+  ip4ToInt,
+  maskToPrefix,
+  normMac,
+  parseCidr4,
+  subnet,
+  type Subnet4,
+  ip6Bytes,
+  isIp4,
+  isMac,
+} from '../../lib/net';
+import { bool, list, type Options, opt, type Section } from '../../lib/uci';
+import { parseDuidIaid, wildcardName } from './validate';
 
 export interface Pool {
   iface: string;
@@ -67,7 +80,6 @@ export interface Client {
 
 export const hostMacs = (h: Section) => list(h, 'mac').map(normMac);
 
-// One row per device, merging dnsmasq leases, static host entries, the ARP table and Wi-Fi associations.
 export function mergeClients(
   leases: Lease[],
   hosts: Section[],
@@ -75,7 +87,9 @@ export function mergeClients(
   stations: Station[],
   all: Pool[],
 ): Client[] {
-  const macs = new Set([...leases.map((l) => l.mac), ...hosts.flatMap(hostMacs), ...arp.map((a) => a.mac)]);
+  // Wildcard reservations (e.g. 00:11:22:*:*:*) match devices but are not devices themselves.
+  const reserved = hosts.flatMap(hostMacs).filter((m) => !m.includes('*'));
+  const macs = new Set([...leases.map((l) => l.mac), ...reserved, ...arp.map((a) => a.mac)]);
   const online = new Set([...arp.map((a) => a.mac), ...stations.map((s) => s.mac)]);
   const out: Client[] = [];
   for (const mac of macs) {
@@ -146,4 +160,76 @@ export function suggestIp(pool: Pool, used: Set<string>): string | undefined {
 export function inDynamicRange(pool: Pool | undefined, ip: string) {
   const n = ip4ToInt(ip);
   return !!pool && n !== undefined && n >= pool.start && n <= pool.end;
+}
+
+// DUID-LLT (type 1) and DUID-LL (type 3) of Ethernet (hardware type 1) end with the MAC address.
+export function duidMac(duid: string): string | undefined {
+  const d = duid.toLowerCase();
+  const mac = /^00010001[0-9a-f]{8}([0-9a-f]{12})$/.exec(d)?.[1] ?? /^00030001([0-9a-f]{12})$/.exec(d)?.[1];
+  return mac && (mac.match(/../g) ?? []).join(':');
+}
+
+// odhcpd's hostid takes whole bytes, so leading zero bytes are dropped but not single zero digits.
+export function hostidOf(addr: string): string | undefined {
+  const b = ip6Bytes(addr.replace(/\/\d+$/, ''));
+  if (!b) return undefined;
+  const hex = b
+    .slice(8)
+    .map((x) => x.toString(16).padStart(2, '0'))
+    .join('')
+    .replace(/^(00)+(?=..)/, '');
+  return hex === '00' ? undefined : hex;
+}
+
+// A host entry's DUID without IAID matches every IAID of that client.
+export function hostForDuid(hosts: Section[], duid: string, iaid: string | undefined) {
+  return hosts.find((h) =>
+    list(h, 'duid').some((v) => {
+      const e = parseDuidIaid(v);
+      return (
+        e?.duid === duid &&
+        (e.iaid === undefined || (iaid !== undefined && parseInt(e.iaid, 16) === parseInt(iaid, 16)))
+      );
+    }),
+  );
+}
+
+// A static lease ("host" section) reserving a DHCPv4 lease's address, as LuCI's "Reserve IP".
+export function staticLease4(l: Pick<Lease, 'mac' | 'ip' | 'hostname'>): Options {
+  return { ...(l.hostname ? { name: l.hostname } : {}), ip: l.ip, mac: [l.mac] };
+}
+
+// A static lease for a DHCPv6 client: DUID (with IAID), the MAC a DUID-LLT/LL carries, and the address's hostid.
+export function staticLease6(l: Pick<Lease6, 'hostname' | 'duid' | 'iaid' | 'addresses'>): Options {
+  const mac = duidMac(l.duid);
+  const hostid = l.addresses[0] ? hostidOf(l.addresses[0]) : undefined;
+  return {
+    ...(l.hostname ? { name: l.hostname } : {}),
+    duid: [l.iaid ? `${l.duid}%${l.iaid}` : l.duid],
+    ...(mac ? { mac: [mac] } : {}),
+    ...(hostid ? { hostid } : {}),
+  };
+}
+
+export type ImportLine = { line: string; error: string } | { line: string; macs: string[]; ip?: string; name?: string };
+
+// Rows of an exported CSV ("mac mac,ip,name") or /etc/ethers; several MACs per row stay one host.
+export function parseImport(text: string, hosts: Section[]): ImportLine[] {
+  const taken = new Set(hosts.flatMap(hostMacs));
+  const seen = new Set<string>();
+  return text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !/^mac\b/i.test(l))
+    .map((line) => {
+      const parts = line.split(/[\s,;]+/);
+      const macs = [...new Set(parts.filter(isMac).map(normMac))];
+      const ip = parts.find(isIp4);
+      const name = parts.find((p) => !isMac(p) && p !== ip && !wildcardName(p));
+      if (!macs.length) return { line, error: 'no valid MAC' };
+      if (macs.some((m) => taken.has(m))) return { line, error: 'MAC already reserved' };
+      if (macs.some((m) => seen.has(m))) return { line, error: 'MAC repeated in this import' };
+      for (const m of macs) seen.add(m);
+      return { line, macs, ip, name };
+    });
 }

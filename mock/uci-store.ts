@@ -126,6 +126,12 @@ export class UciStore {
     return { changes: out };
   }
 
+  // A direct write of /etc/config/<name> through rpcd's file.write; staged changes stay as they are.
+  writeConfig(name: string, text: string) {
+    writeFileSync(join(this.dir, name), text);
+    this.committed.set(name, parse(text));
+  }
+
   revert(config: string) {
     this.deltas.delete(config);
   }

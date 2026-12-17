@@ -1,0 +1,16 @@
+{
+  "openwrt-ui-view": {
+    "read": {
+      "file": {
+        "/usr/sbin/yggdrasil-jumper": ["list"]
+      }
+    }
+  },
+  "openwrt-ui": {
+    "write": {
+      "file": {
+        "/usr/sbin/yggdrasil -genconf -json": ["exec"]
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "openwrt-ui": {
+    "write": {
+      "file": {
+        "/bin/mkdir -p /etc/openconnect": ["exec"],
+        "/bin/mkdir -p /etc/openfortivpn": ["exec"]
+      }
+    }
+  }
+}

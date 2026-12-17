@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { useDraft } from '../../lib/draft';
 import { useData } from '../../lib/hooks';
-import { call } from '../../lib/rpc';
+import { call, RpcError, UBUS_PERMISSION_DENIED } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
 import { options, type Section } from '../../lib/uci';
 import { AsyncButton, Button, Card, ErrorBox, ListInput, Loading, Page, Search } from '../../ui/kit';
@@ -47,10 +47,18 @@ export function UciEditor() {
 }
 
 function ConfigView(props: { config: string; q: string }) {
-  const data = useData(() => uci.load(props.config), [props.config]);
+  // Read-only logins may not read every config (e.g. rpcd with its password hashes).
+  const data = useData(async () => {
+    try {
+      return { sections: await uci.load(props.config), denied: false };
+    } catch (e) {
+      if (e instanceof RpcError && e.code === UBUS_PERMISSION_DENIED) return { sections: [], denied: true };
+      throw e;
+    }
+  }, [props.config]);
   const [type, setType] = useState('');
   const [name, setName] = useState('');
-  const all = data.data ?? [];
+  const all = data.data?.sections ?? [];
   const label = (s: Section) => {
     const i = all.filter((x) => x['.type'] === s['.type']).indexOf(s);
     return s['.anonymous'] ? `@${s['.type']}[${i}]` : s['.name'];
@@ -60,40 +68,43 @@ function ConfigView(props: { config: string; q: string }) {
     <div class="stack">
       <ErrorBox error={data.error} />
       {data.status === 'loading' && <Loading lines={8} />}
+      {data.data?.denied && <div class="note">/etc/config/{props.config} is readable by administrators only.</div>}
       {sections.map((s) => (
         <SectionCard key={s['.name']} config={props.config} s={s} label={label(s)} />
       ))}
-      <Card title="Add section">
-        <div class="row">
-          <input
-            style={{ width: '160px' }}
-            value={type}
-            onInput={(e) => setType(e.currentTarget.value)}
-            placeholder="type, e.g. rule"
-            aria-label="Section type"
-          />
-          <input
-            style={{ width: '160px' }}
-            value={name}
-            onInput={(e) => setName(e.currentTarget.value)}
-            placeholder="name (optional)"
-            aria-label="Section name"
-          />
-          <AsyncButton
-            kind="primary"
-            disabled={!NAME.test(type) || (name !== '' && !NAME.test(name))}
-            onClick={() =>
-              attempt(async () => {
-                await uci.add(props.config, type, {}, name || undefined);
-                setType('');
-                setName('');
-              }, 'Section added (staged)')
-            }
-          >
-            Add
-          </AsyncButton>
-        </div>
-      </Card>
+      {!data.data?.denied && (
+        <Card title="Add section">
+          <div class="row">
+            <input
+              style={{ width: '160px' }}
+              value={type}
+              onInput={(e) => setType(e.currentTarget.value)}
+              placeholder="type, e.g. rule"
+              aria-label="Section type"
+            />
+            <input
+              style={{ width: '160px' }}
+              value={name}
+              onInput={(e) => setName(e.currentTarget.value)}
+              placeholder="name (optional)"
+              aria-label="Section name"
+            />
+            <AsyncButton
+              kind="primary"
+              disabled={!NAME.test(type) || (name !== '' && !NAME.test(name))}
+              onClick={() =>
+                attempt(async () => {
+                  await uci.add(props.config, type, {}, name || undefined);
+                  setType('');
+                  setName('');
+                }, 'Section added (staged)')
+              }
+            >
+              Add
+            </AsyncButton>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

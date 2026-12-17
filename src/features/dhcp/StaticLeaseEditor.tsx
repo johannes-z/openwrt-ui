@@ -1,28 +1,117 @@
 import { useState } from 'preact/hooks';
+import type { Lease6 } from '../../lib/device';
 import { useDraft } from '../../lib/draft';
-import { intToIp4, isHostname, isIp4, isMac, normMac } from '../../lib/net';
+import { intToIp4, isIp4, normMac } from '../../lib/net';
 import * as uci from '../../lib/uci';
-import { opt, options, type Section } from '../../lib/uci';
+import { opt, options, type Options, type Section } from '../../lib/uci';
 import { Button, Check, ListInput, Modal, SaveFooter, Text } from '../../ui/kit';
+import { instanceOption, instances, odhcpdServesV4, odhcpdServesV6, type Roles } from './daemons';
+import { FieldInput, fieldErrors, type FieldSpec } from './fields';
 import { type Client, hostMacs, inDynamicRange, type Pool, poolFor, suggestIp } from './model';
+import { duidIaid, hostid, leasetime, macWildcard, notReservedTag, RESERVED_TAGS, wildcardName } from './validate';
+
+export interface LeaseContext {
+  dhcp: Section[];
+  roles?: Roles;
+  leases6: Lease6[];
+}
+
+const LEASETIMES: [string, string][] = [
+  ['5m', '5m (5 minutes)'],
+  ['3h', '3h (3 hours)'],
+  ['12h', '12h (12 hours)'],
+  ['7d', '7d (7 days)'],
+  ['infinite', 'infinite (never expires)'],
+];
+
+function advancedFields(ctx: LeaseContext): FieldSpec[] {
+  const r = ctx.roles;
+  const tags = ctx.dhcp.filter((s) => s['.type'] === 'tag').map((s) => s['.name']);
+  const all = instances(ctx.dhcp);
+  const odhcpdIfaces = ctx.dhcp
+    .filter((s) => s['.type'] === 'dhcp' && ((r?.odhcpdV4 && odhcpdServesV4(s)) || (r?.odhcpdV6 && odhcpdServesV6(s))))
+    .map((s): [string, string] => {
+      const n = opt(s, 'interface') ?? s['.name'];
+      return [n, n];
+    });
+  const fields: (FieldSpec | false | undefined)[] = [
+    {
+      key: 'duid',
+      label: 'DUIDs (DHCPv6)',
+      kind: 'list',
+      check: duidIaid,
+      placeholder: 'DUID or DUID%IAID',
+      options: ctx.leases6.map((l): [string, string] => [
+        l.iaid ? `${l.duid}%${l.iaid}` : l.duid,
+        `${l.hostname || l.addresses[0] || '?'}${l.iaid ? ` (IAID ${l.iaid})` : ''}`,
+      ]),
+      hint: 'The same IPv6 addresses go to any client using one of these DUIDs (optionally with IAID).',
+    },
+    {
+      key: 'hostid',
+      label: 'IPv6 token',
+      check: hostid,
+      placeholder: 'e.g. 10 for ::10',
+      hint: 'Hex interface identifier (up to 64 bits) of the host’s IPv6 addresses.',
+    },
+    r?.dnsmasqDhcp && {
+      key: 'tag',
+      label: 'Set tags',
+      kind: 'list',
+      check: notReservedTag,
+      options: tags.flatMap((t): [string, string][] => [
+        [t, t],
+        [`!${t}`, `!${t}`],
+      ]),
+      hint: 'Extra tags for this host, so tag-specific DHCP options apply.',
+    },
+    r?.dnsmasqDhcp && {
+      key: 'match_tag',
+      label: 'Match tags',
+      kind: 'list',
+      options: RESERVED_TAGS,
+      hint: 'Matching hosts get the tag "known"; use "!known" to ignore unknown clients, "known-othernet" for hosts whose address is on another subnet.',
+    },
+    r?.dnsmasq && {
+      key: 'instance',
+      label: 'Instance',
+      kind: 'select',
+      options: [['', 'all instances'], ...all.map((s) => instanceOption(s, all))],
+      hint: 'dnsmasq instance this lease belongs to.',
+    },
+    (r?.odhcpdV4 || r?.odhcpdV6) && {
+      key: 'interface',
+      label: 'Interfaces',
+      kind: 'list',
+      options: odhcpdIfaces,
+      placeholder: 'all',
+      hint: 'Interfaces on which odhcpd offers this lease; empty means all.',
+    },
+    r?.v4 === 'dnsmasq' && {
+      key: 'broadcast',
+      label: 'Broadcast',
+      kind: 'flag',
+      hint: 'Force broadcast DHCP responses.',
+    },
+  ];
+  return fields.filter((f): f is FieldSpec => !!f);
+}
 
 export function StaticLeaseEditor(props: {
   host?: Section;
-  prefill?: { mac: string; ip: string; hostname: string };
+  // Options of a new entry, e.g. from staticLease4/6.
+  prefill?: Options;
   hosts: Section[];
   pools: Pool[];
   clients: Client[];
+  ctx: LeaseContext;
   onClose: () => void;
 }) {
   const h = props.host;
-  const d = useDraft(
-    h
-      ? options(h)
-      : props.prefill
-        ? { name: props.prefill.hostname, mac: [props.prefill.mac], ip: props.prefill.ip }
-        : { mac: [] },
-  );
-  const [advanced, setAdvanced] = useState(!!(h && (opt(h, 'duid') || opt(h, 'hostid') || opt(h, 'tag'))));
+  const d = useDraft(h ? options(h) : (props.prefill ?? { mac: [] }));
+  const adv = advancedFields(props.ctx);
+  const advErrors = fieldErrors(adv, d);
+  const [advanced, setAdvanced] = useState(adv.some((f) => d.str(f.key) !== ''));
   const others = props.hosts.filter((x) => x !== h);
   const ip = d.str('ip');
   const macs = d.arr('mac').map(normMac);
@@ -33,13 +122,14 @@ export function StaticLeaseEditor(props: {
   ]);
 
   const errors = {
-    name: d.str('name') !== '' && !isHostname(d.str('name')) && 'Letters, digits and hyphens only',
+    name: d.str('name') !== '' && wildcardName(d.str('name')),
     mac:
       macs.length === 0 && !d.str('duid') && !d.str('name')
-        ? 'Enter a MAC address or a hostname'
-        : macs.some((m) => !isMac(m))
+        ? 'Enter a MAC address, DUID or hostname'
+        : macs.some((m) => macWildcard(m))
           ? 'Invalid MAC address'
-          : macs.find((m) => others.some((o) => hostMacs(o).includes(m))) && 'This MAC already has a static lease',
+          : macs.find((m) => !m.includes('*') && others.some((o) => hostMacs(o).includes(m))) &&
+            'This MAC already has a static lease',
     ip:
       ip !== '' &&
       ip !== 'ignore' &&
@@ -48,8 +138,10 @@ export function StaticLeaseEditor(props: {
         : others.some((o) => opt(o, 'ip') === ip)
           ? 'Address already reserved for another device'
           : pool?.routerIp === ip && 'This is the router address'),
+    leasetime: d.str('leasetime') !== '' && leasetime(d.str('leasetime')),
   };
-  const invalid = Object.values(errors).some(Boolean);
+  const invalid = Object.values(errors).some(Boolean) || Object.keys(advErrors).length > 0;
+  const showAdvanced = advanced || Object.keys(advErrors).length > 0;
   const warnings = [
     ip &&
       isIp4(ip) &&
@@ -61,7 +153,7 @@ export function StaticLeaseEditor(props: {
     ip &&
       props.clients.some((c) => c.ip === ip && !macs.includes(c.mac)) &&
       'Another device currently uses this address; it moves after its lease renews.',
-  ].filter(Boolean) as string[];
+  ].filter((w): w is string => typeof w === 'string' && w !== '');
 
   const suggest = () => {
     const p = pool ?? props.pools.find((x) => x.enabled);
@@ -87,6 +179,13 @@ export function StaticLeaseEditor(props: {
           <option key={c.mac} value={c.mac}>{`${c.hostname || 'unknown'} · ${c.ip}`}</option>
         ))}
       </datalist>
+      <datalist id="leasetimes">
+        {LEASETIMES.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </datalist>
       <Text
         label="Hostname"
         value={d.str('name')}
@@ -105,9 +204,9 @@ export function StaticLeaseEditor(props: {
         }}
         placeholder="aa:bb:cc:dd:ee:ff — type or pick a known device"
         datalist="known-macs"
-        validate={(v) => isMac(v)}
+        validate={(v) => !macWildcard(v)}
         error={errors.mac}
-        hint="Several MACs let one host keep its address on wired and Wi-Fi."
+        hint="Several MACs let one host keep its address on wired and Wi-Fi; * matches any byte, e.g. 00:11:22:*:*:*."
       />
       <div class="field">
         <label>IPv4 address</label>
@@ -125,12 +224,12 @@ export function StaticLeaseEditor(props: {
           </div>
           {errors.ip ? (
             <small class="err">{errors.ip}</small>
+          ) : pool ? (
+            <small>
+              Network {pool.iface} · dynamic pool {intToIp4(pool.start)} – {intToIp4(pool.end)}
+            </small>
           ) : (
-            pool && (
-              <small>
-                Network {pool.iface} · dynamic pool {intToIp4(pool.start)} – {intToIp4(pool.end)}
-              </small>
-            )
+            <small>"ignore" makes the DHCP server ignore this host.</small>
           )}
         </div>
       </div>
@@ -144,34 +243,19 @@ export function StaticLeaseEditor(props: {
         value={d.str('leasetime')}
         onInput={(v) => d.set('leasetime', v)}
         placeholder="pool default"
+        list="leasetimes"
+        error={errors.leasetime}
         hint="e.g. 12h, 7d or infinite"
       />
-      <Check label="Register hostname in local DNS" checked={d.flag('dns')} onChange={(v) => d.setFlag('dns', v)} />
-      <Check label="Show IPv6 / advanced options" checked={advanced} onChange={setAdvanced} />
-      {advanced && (
-        <>
-          <Text
-            label="DUID (DHCPv6)"
-            value={d.str('duid')}
-            onInput={(v) => d.set('duid', v)}
-            mono
-            placeholder="0001000128…"
-          />
-          <Text
-            label="IPv6 suffix (hostid)"
-            value={d.str('hostid')}
-            onInput={(v) => d.set('hostid', v)}
-            mono
-            placeholder="e.g. 10 → ::10"
-          />
-          <Text
-            label="Tag"
-            value={d.str('tag')}
-            onInput={(v) => d.set('tag', v)}
-            hint="Apply tag-specific DHCP options to this host."
-          />
-        </>
+      {props.ctx.roles?.dnsmasq !== false && (
+        <Check
+          label="Register hostname in local DNS (forward and reverse)"
+          checked={d.flag('dns')}
+          onChange={(v) => d.setFlag('dns', v)}
+        />
       )}
+      <Check label="Show IPv6 / advanced options" checked={showAdvanced} onChange={setAdvanced} />
+      {showAdvanced && adv.map((f) => <FieldInput key={f.key} f={f} d={d} error={advErrors[f.key]} />)}
     </Modal>
   );
 }

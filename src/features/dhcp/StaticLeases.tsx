@@ -1,12 +1,26 @@
 import { useState } from 'preact/hooks';
 import { plural } from '../../lib/format';
-import { intToIp4, ip4ToInt, isHostname, isIp4, isMac, normMac } from '../../lib/net';
+import { intToIp4, ip4ToInt } from '../../lib/net';
 import * as uci from '../../lib/uci';
-import { bool, opt, type Section } from '../../lib/uci';
-import { AsyncButton, Badge, Button, Card, Dot, ErrorBox, Loading, Modal, Page, Search, Table } from '../../ui/kit';
+import { bool, list, opt, type Section } from '../../lib/uci';
+import { movedOrder } from '../../lib/section-order';
+import {
+  AsyncButton,
+  Badge,
+  Button,
+  Card,
+  Dot,
+  ErrorBox,
+  Loading,
+  Modal,
+  Page,
+  Search,
+  Segmented,
+  Table,
+} from '../../ui/kit';
 import { attempt, notify } from '../../ui/toast';
 import { useDhcp } from './data';
-import { groupByPool, hostIssues, hostMacs, inDynamicRange, poolFor } from './model';
+import { groupByPool, hostIssues, hostMacs, inDynamicRange, parseImport, poolFor } from './model';
 import { StaticLeaseEditor } from './StaticLeaseEditor';
 
 export function StaticLeases() {
@@ -15,6 +29,7 @@ export function StaticLeases() {
   const [editing, setEditing] = useState<Section | 'new'>();
   const [importing, setImporting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [view, setView] = useState('network');
 
   const rows = x.hosts.filter(
     (h) =>
@@ -23,7 +38,13 @@ export function StaticLeases() {
   );
   const issues = new Map(x.hosts.map((h) => [h['.name'], hostIssues(h, x.hosts, x.leases, x.pools)]));
   const conflicts = [...issues.values()].filter((i) => i.some((e) => e.level === 'bad')).length;
-  const groups = groupByPool(rows, x.pools, (h) => opt(h, 'ip') ?? '');
+  const ordered = view === 'order';
+  const groups = ordered ? [{ pool: undefined, items: rows }] : groupByPool(rows, x.pools, (h) => opt(h, 'ip') ?? '');
+  // dnsmasq uses the first matching host entry, so the order matters for overlapping entries.
+  const move = (item: Section, target: Section) => {
+    const order = movedOrder(x.dhcp, x.hosts, item, target);
+    if (order.length) void attempt(() => uci.reorder('dhcp', order));
+  };
   const online = (h: Section) => x.clients.some((c) => c.online && hostMacs(h).includes(c.mac));
 
   const removeSelected = () => {
@@ -47,6 +68,15 @@ export function StaticLeases() {
       title="Static leases"
       actions={
         <>
+          <Segmented
+            label="View"
+            value={view}
+            onChange={setView}
+            options={[
+              ['network', 'By network'],
+              ['order', 'Config order'],
+            ]}
+          />
           <Search value={q} onInput={setQ} placeholder="Name, IP or MAC" />
           <Button onClick={exportCsv}>Copy CSV</Button>
           <Button onClick={() => setImporting(true)}>Import</Button>
@@ -89,6 +119,8 @@ export function StaticLeases() {
                       {intToIp4(g.pool.net.network)}/{g.pool.net.prefix}
                     </code>
                   </span>
+                ) : ordered ? (
+                  'All static leases'
                 ) : (
                   'Outside every DHCP network'
                 )
@@ -98,7 +130,8 @@ export function StaticLeases() {
               <Table
                 rows={g.items}
                 rowKey={(h) => h['.name']}
-                initialSort="ip"
+                initialSort={ordered ? undefined : 'ip'}
+                onMove={ordered && !q ? move : undefined}
                 rowClass={(h) => (issues.get(h['.name'])?.some((i) => i.level === 'bad') ? 'conflict' : '')}
                 columns={[
                   {
@@ -160,6 +193,13 @@ export function StaticLeases() {
                         {opt(h, 'leasetime') && <Badge>{opt(h, 'leasetime')}</Badge>}
                         {bool(h, 'dns') && <Badge tone="info">DNS</Badge>}
                         {opt(h, 'duid') && <Badge tone="info">IPv6</Badge>}
+                        {list(h, 'tag').map((t) => (
+                          <Badge key={t} title="Tag">
+                            {t}
+                          </Badge>
+                        ))}
+                        {opt(h, 'instance') && <Badge title="dnsmasq instance">{opt(h, 'instance')}</Badge>}
+                        {bool(h, 'broadcast') && <Badge>broadcast</Badge>}
                         {inDynamicRange(poolFor(x.pools, opt(h, 'ip') ?? ''), opt(h, 'ip') ?? '') && (
                           <Badge title="Inside the dynamic pool">in pool</Badge>
                         )}
@@ -228,6 +268,7 @@ export function StaticLeases() {
           hosts={x.hosts}
           pools={x.pools}
           clients={x.clients}
+          ctx={{ dhcp: x.dhcp, roles: x.roles, leases6: x.leases6 }}
           onClose={() => setEditing(undefined)}
         />
       )}
@@ -236,35 +277,10 @@ export function StaticLeases() {
   );
 }
 
-interface Parsed {
-  line: string;
-  mac?: string;
-  ip?: string;
-  name?: string;
-  error?: string;
-}
-
-function parseImport(text: string, hosts: Section[]): Parsed[] {
-  const taken = new Set(hosts.flatMap(hostMacs));
-  return text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !/^mac\b/i.test(l))
-    .map((line) => {
-      const parts = line.split(/[\s,;]+/);
-      const mac = parts.find((p) => isMac(p));
-      const ip = parts.find((p) => isIp4(p));
-      const name = parts.find((p) => p !== mac && p !== ip && isHostname(p));
-      if (!mac) return { line, error: 'no valid MAC' };
-      if (taken.has(normMac(mac))) return { line, error: 'MAC already reserved' };
-      return { line, mac: normMac(mac), ip, name };
-    });
-}
-
 function ImportDialog(props: { hosts: Section[]; onClose: () => void }) {
   const [text, setText] = useState('');
   const parsed = parseImport(text, props.hosts);
-  const ok = parsed.filter((p) => !p.error);
+  const ok = parsed.flatMap((p) => ('macs' in p ? [p] : []));
   return (
     <Modal
       title="Import static leases"
@@ -281,7 +297,7 @@ function ImportDialog(props: { hosts: Section[]; onClose: () => void }) {
                 async () => {
                   for (const p of ok)
                     await uci.add('dhcp', 'host', {
-                      mac: [p.mac ?? ''],
+                      mac: p.macs,
                       ...(p.ip ? { ip: p.ip } : {}),
                       ...(p.name ? { name: p.name } : {}),
                     });
@@ -316,10 +332,10 @@ function ImportDialog(props: { hosts: Section[]; onClose: () => void }) {
               key: 'r',
               label: 'Result',
               render: (p) =>
-                p.error ? (
+                'error' in p ? (
                   <Badge tone="bad">{p.error}</Badge>
                 ) : (
-                  <Badge tone="ok">{[p.name, p.mac, p.ip].filter(Boolean).join(' · ')}</Badge>
+                  <Badge tone="ok">{[p.name, ...p.macs, p.ip].filter(Boolean).join(' · ')}</Badge>
                 ),
             },
           ]}

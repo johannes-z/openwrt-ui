@@ -1,7 +1,19 @@
 import { expect, test } from 'bun:test';
 import type { Lease } from '../../lib/device';
 import type { Section } from '../../lib/uci';
-import { groupByPool, hostIssues, mergeClients, pools, suggestIp } from './model';
+import {
+  duidMac,
+  groupByPool,
+  hostForDuid,
+  hostIssues,
+  hostidOf,
+  parseImport,
+  mergeClients,
+  pools,
+  staticLease4,
+  staticLease6,
+  suggestIp,
+} from './model';
 
 const sec = (type: string, name: string, opts: Record<string, string | string[]>, index = 0): Section => ({
   '.type': type,
@@ -70,5 +82,61 @@ test('merges leases, reservations and neighbours into one row per device', () =>
   expect(rows.map((r) => [r.hostname, r.kind, r.online])).toEqual([
     ['phone', 'dynamic', false],
     ['nas', 'static', true],
+  ]);
+});
+
+test('derives reservation data from a DHCPv6 lease', () => {
+  expect(duidMac('000100012a3b4c5daabbccddee02')).toBe('aa:bb:cc:dd:ee:02');
+  expect(duidMac('00030001aabbccddee03')).toBe('aa:bb:cc:dd:ee:03');
+  expect(duidMac('0002000012345678')).toBeUndefined();
+  expect(hostidOf('2001:db8::100')).toBe('0100');
+  expect(hostidOf('2001:db8::1:0:0:5/128')).toBe('01000000000005');
+  const h = sec('host', 'h', { duid: ['000100012a3b4c5daabbccddee02%000003E8'] });
+  expect(hostForDuid([h], '000100012a3b4c5daabbccddee02', '3e8')).toBe(h);
+  expect(hostForDuid([h], '000100012a3b4c5daabbccddee02', '3e9')).toBeUndefined();
+});
+
+test('skips wildcard reservations when merging devices', () => {
+  const hosts = [sec('host', 'w', { mac: '00:11:22:*:*:*', ip: '192.168.1.30' })];
+  expect(mergeClients([], hosts, [], [], pools(network, dhcp))).toEqual([]);
+});
+
+test('staticLease4 reserves the address under the MAC, with a name only when known', () => {
+  expect(staticLease4({ mac: 'aa:bb:cc:dd:ee:ff', ip: '192.168.1.5', hostname: '' })).toEqual({
+    ip: '192.168.1.5',
+    mac: ['aa:bb:cc:dd:ee:ff'],
+  });
+});
+
+test('staticLease6 sets DUID%IAID, the MAC of a DUID-LLT and the hostid like LuCI', () => {
+  expect(
+    staticLease6({
+      hostname: 'nas',
+      duid: '000100012a3b4c5d3c7c3f1a2201',
+      iaid: '3e8',
+      addresses: ['2001:db8:5678::100/128'],
+    }),
+  ).toEqual({ name: 'nas', duid: ['000100012a3b4c5d3c7c3f1a2201%3e8'], mac: ['3c:7c:3f:1a:22:01'], hostid: '0100' });
+  expect(staticLease6({ hostname: '', duid: '000400112233445566778899aabb', addresses: [] })).toEqual({
+    duid: ['000400112233445566778899aabb'],
+  });
+});
+
+test('imports exported rows with several MACs once', () => {
+  const taken = [sec('host', 'n', { mac: 'aa:aa:aa:aa:aa:09' })];
+  const rows = parseImport(
+    'mac,ip,name\naa:aa:aa:aa:aa:01 AA:AA:AA:AA:AA:02,192.168.1.5,my_pc\naa:aa:aa:aa:aa:02 192.168.1.6\naa:aa:aa:aa:aa:09\nnothing',
+    taken,
+  );
+  expect(rows).toEqual([
+    {
+      line: 'aa:aa:aa:aa:aa:01 AA:AA:AA:AA:AA:02,192.168.1.5,my_pc',
+      macs: ['aa:aa:aa:aa:aa:01', 'aa:aa:aa:aa:aa:02'],
+      ip: '192.168.1.5',
+      name: 'my_pc',
+    },
+    { line: 'aa:aa:aa:aa:aa:02 192.168.1.6', error: 'MAC repeated in this import' },
+    { line: 'aa:aa:aa:aa:aa:09', error: 'MAC already reserved' },
+    { line: 'nothing', error: 'no valid MAC' },
   ]);
 });

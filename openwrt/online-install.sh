@@ -1,5 +1,6 @@
 #!/bin/sh
 # Installs or updates OpenWrt UI from the latest GitHub release; the README's one-liner runs it from main.
+# Arguments name add-ins to install as well: wget -O- <this script's URL> | sh -s -- openvpn
 set -e
 repo=johannes-z/openwrt-ui
 asset=openwrt-ui.tar.gz
@@ -22,6 +23,17 @@ bar() {
   fill=$((pct * 40 / 100))
   printf '\r%s%s %3d%%' "$(printf '%*s' "$fill" '' | tr ' ' '#')" "$(printf '%*s' $((40 - fill)) '')" "$pct"
 }
+
+# Add-ins are tied to the exact core version, so installed ones are reinstalled from the new release.
+addins=''
+add() {
+  case "$1" in '' | *[!a-z0-9-]*) fail "invalid add-in id \"$1\"" ;; esac
+  case " $addins " in *" $1 "*) ;; *) addins="$addins $1" ;; esac
+}
+for d in /www/ui/addins/*; do
+  if [ -d "$d" ]; then add "${d##*/}"; fi
+done
+for id in "$@"; do add "$id"; done
 
 # The API gives the tag and asset size, so the bar has a total and the download matches the shown version.
 # GitHub's API rejects requests without a User-Agent.
@@ -58,3 +70,10 @@ fi
 step "Extracting"
 tar -xzf "$tmp/$asset" -C "$tmp"
 sh "$tmp/openwrt-ui/install.sh"
+
+failed=''
+for id in $addins; do
+  printf '\nInstalling add-in %s%s%s\n' "$bold" "$id" "$reset"
+  /usr/libexec/openwrt-ui/addin install "$id" || failed="$failed $id"
+done
+[ -z "$failed" ] || fail "could not install add-in(s):$failed"

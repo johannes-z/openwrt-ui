@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
-import { useConfigs } from '../../lib/hooks';
+import { useCanWrite } from '../../lib/access';
+import { useData } from '../../lib/hooks';
 import { call } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
 import { opt, type Section } from '../../lib/uci';
@@ -29,7 +30,9 @@ const ROLE_OPTIONS = Object.entries(ROLES).map(([k, v]): [string, string] => [k,
 const toRole = (v: string): Role => (v === 'viewer' ? 'viewer' : 'admin');
 
 export function Users() {
-  const cfg = useConfigs('rpcd');
+  const canWrite = useCanWrite();
+  // rpcd holds the login password hashes, which read-only logins may not read.
+  const cfg = useData(async () => ({ rpcd: canWrite ? await uci.load('rpcd') : [] }), [canWrite]);
   const [editing, setEditing] = useState<Section | 'new'>();
   const logins = cfg.data?.rpcd.filter((s) => s['.type'] === 'login') ?? [];
 
@@ -47,9 +50,11 @@ export function Users() {
     <Card
       title="Users"
       actions={
-        <Button small kind="primary" onClick={() => setEditing('new')}>
-          Add user
-        </Button>
+        canWrite && (
+          <Button small kind="primary" onClick={() => setEditing('new')}>
+            Add user
+          </Button>
+        )
       }
     >
       <p class="muted small" style={{ marginTop: 0 }}>
@@ -57,7 +62,9 @@ export function Users() {
         may do.
       </p>
       <ErrorBox error={cfg.error} />
-      {cfg.status === 'loading' ? (
+      {canWrite === false ? (
+        <p class="muted">Only administrators can see and manage logins.</p>
+      ) : cfg.status === 'loading' || canWrite === undefined ? (
         <Loading lines={2} />
       ) : (
         <Table

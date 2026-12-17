@@ -28,13 +28,18 @@ jobs:
       - run: bun run test
       - run: bun run build
 
-      # The .tar.gz and install.sh keep fixed names so releases/latest/download/<name> always finds them.
+      # The .tar.gz and install.sh keep fixed names so releases/latest/download/<name> always finds them;
+      # the add-in helper downloads openwrt-ui-addin-<id>.tar.gz from the release tagged with the installed version.
       - name: Package
         run: |
-          bun scripts/package.ts release/openwrt-ui
+          test "$GITHUB_REF_NAME" = "v$(cat dist/version)" || { echo "tag $GITHUB_REF_NAME does not match v$(cat dist/version)"; exit 1; }
+          bun scripts/package.ts release
           cd release
           zip -r -X "openwrt-ui-${GITHUB_REF_NAME}.zip" openwrt-ui
           tar -czf openwrt-ui.tar.gz openwrt-ui
+          for d in openwrt-ui-addin-*/; do
+            tar -czf "${d%/}.tar.gz" "${d%/}"
+          done
           cp ../openwrt/online-install.sh install.sh
 
       # GitHub's generated notes only list pull requests; commits go straight to main, so they would be empty.
@@ -46,5 +51,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd release
-          gh release create "$GITHUB_REF_NAME" "openwrt-ui-${GITHUB_REF_NAME}.zip" openwrt-ui.tar.gz install.sh \
+          gh release create "$GITHUB_REF_NAME" "openwrt-ui-${GITHUB_REF_NAME}.zip" openwrt-ui.tar.gz \
+            openwrt-ui-addin-*.tar.gz install.sh \
             --title "$GITHUB_REF_NAME" --notes-file notes.md

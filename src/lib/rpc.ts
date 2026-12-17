@@ -16,6 +16,7 @@ const UBUS_STATUS = [
   'Connection failed',
 ];
 
+export const UBUS_METHOD_NOT_FOUND = 3;
 export const UBUS_NOT_FOUND = 4;
 export const UBUS_NO_DATA = 5;
 export const UBUS_PERMISSION_DENIED = 6;
@@ -31,6 +32,17 @@ export class RpcError extends Error {
   }
 }
 
+// uhttpd answers -32000 "Object not found" for a ubus object that does not exist, e.g. hostapd.<ifname> of a stopped AP.
+const JSONRPC_OBJECT_NOT_FOUND = -32000;
+
+// The ubus object or method is absent (daemon not installed or not running), as opposed to a failed call.
+export function isUbusMissing(e: unknown) {
+  return (
+    e instanceof RpcError &&
+    (e.code === UBUS_NOT_FOUND || e.code === UBUS_METHOD_NOT_FOUND || e.code === JSONRPC_OBJECT_NOT_FOUND)
+  );
+}
+
 export class SessionExpiredError extends Error {
   constructor() {
     super('Session expired');
@@ -41,6 +53,8 @@ type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 export type Params = Record<string, unknown>;
 
 interface Pending {
+  // "list" asks uhttpd-mod-ubus for method signatures; it needs no session.
+  kind: 'call' | 'list';
   object: string;
   method: string;
   params: Params;
@@ -50,7 +64,7 @@ interface Pending {
 
 interface RpcResponse {
   id: number;
-  result?: [number, Json?];
+  result?: Json;
   error?: { code: number; message: string };
 }
 
@@ -94,7 +108,25 @@ export const session = {
 export function call<T = Record<string, unknown>>(object: string, method: string, params: Params = {}): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (queue.length === 0) queueMicrotask(() => void flush());
-    queue.push({ object, method, params, resolve: resolve as (v: unknown) => void, reject });
+    queue.push({ kind: 'call', object, method, params, resolve: resolve as (v: unknown) => void, reject });
+  });
+}
+
+const entries = (v: unknown): Map<string, unknown> =>
+  new Map(v !== null && typeof v === 'object' ? Object.entries(v) : []);
+
+// Method signatures of a ubus object, e.g. to tell whether an installed daemon offers a newer method.
+export function list(object: string): Promise<Map<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    if (queue.length === 0) queueMicrotask(() => void flush());
+    queue.push({
+      kind: 'list',
+      object,
+      method: '',
+      params: {},
+      resolve: (v) => resolve(entries(entries(v).get(object))),
+      reject,
+    });
   });
 }
 
@@ -102,12 +134,11 @@ async function flush() {
   const batch = queue;
   queue = [];
   const used = session.id;
-  const body = batch.map((c, id) => ({
-    jsonrpc: '2.0',
-    id,
-    method: 'call',
-    params: [used, c.object, c.method, c.params],
-  }));
+  const body = batch.map((c, id) =>
+    c.kind === 'list'
+      ? { jsonrpc: '2.0', id, method: 'list', params: [c.object] }
+      : { jsonrpc: '2.0', id, method: 'call', params: [used, c.object, c.method, c.params] },
+  );
   let replies: RpcResponse[];
   try {
     const res = await fetch('/ubus', {
@@ -131,7 +162,7 @@ async function flush() {
   for (const r of replies) {
     const c = batch[r.id];
     if (!c) continue;
-    const target = `${c.object}.${c.method}`;
+    const target = c.kind === 'list' ? `list ${c.object}` : `${c.object}.${c.method}`;
     if (r.error) {
       if (r.error.code === JSONRPC_ACCESS_DENIED && used !== NULL_SID) {
         expired = true;
@@ -139,14 +170,19 @@ async function flush() {
       } else c.reject(new RpcError(r.error.code, r.error.message, target));
       continue;
     }
-    const [code, data] = r.result ?? [9];
-    if (code === 0) c.resolve(data ?? {});
-    else c.reject(new RpcError(code, UBUS_STATUS[code] ?? `Status ${code}`, target));
+    if (c.kind === 'list') {
+      c.resolve(r.result ?? {});
+      continue;
+    }
+    const [code, data] = Array.isArray(r.result) ? r.result : [];
+    const status = typeof code === 'number' ? code : 9;
+    if (status === 0) c.resolve(data ?? {});
+    else c.reject(new RpcError(status, UBUS_STATUS[status] ?? `Status ${status}`, target));
   }
   // Replies for a session replaced in the meantime (e.g. by logging in again) say nothing about the current one.
   if (used !== session.id) return;
   if (expired) onExpired();
-  else lastActive = Date.now();
+  else if (batch.some((c) => c.kind === 'call')) lastActive = Date.now();
 }
 
 export async function login(username: string, password: string) {

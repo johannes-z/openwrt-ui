@@ -1,28 +1,60 @@
 import type { ComponentType } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { loadAddins } from '../addins/load';
 import { useCanWrite } from '../lib/access';
-import { useData, usePendingCount, useRoute } from '../lib/hooks';
-import { call, errorText, logout, NULL_SID, session } from '../lib/rpc';
+import { routePath, useData, usePendingCount, useRoute } from '../lib/hooks';
+import { call, errorText, logout, NULL_SID, SessionExpiredError, session } from '../lib/rpc';
 import { refreshChanges } from '../lib/uci';
 import { Badge, Button, ErrorBox, Loading } from '../ui/kit';
 import { attempt, notify, Toasts } from '../ui/toast';
 import { ApplyBar } from './ApplyBar';
 import { ChangesDialog } from './ChangesDialog';
 import { Login } from './Login';
-import { nav, routes } from './routes';
+import { nav, navigation, type Route } from './routes';
 import { SessionGuard } from './SessionGuard';
 
 export function App() {
   const [auth, setAuth] = useState<'in' | 'expired' | 'out'>(session.id !== NULL_SID ? 'in' : 'out');
   // The page stays mounted when the session ends, so open forms survive logging in again.
   useEffect(() => session.onExpired(() => setAuth((a) => (a === 'in' ? 'expired' : a))), []);
+  // Add-ins add menu entries and protocols, so the shell waits for them instead of shifting once they load.
+  const [addinsLoaded, setAddinsLoaded] = useState(false);
+  useEffect(() => {
+    if (auth !== 'in' || addinsLoaded) return;
+    let alive = true;
+    // The page's own chunk downloads while add-ins are discovered; Lazy reports a failure when it loads it again.
+    nav
+      .flatMap((g) => g.routes)
+      .find((r) => r.path === routePath(location.hash))
+      ?.load()
+      .catch(() => undefined);
+    loadAddins().then(
+      () => alive && setAddinsLoaded(true),
+      // An ended session runs this again after logging in; the session dialog already reports it.
+      (e: unknown) => {
+        notify.error(e);
+        if (alive && !(e instanceof SessionExpiredError)) setAddinsLoaded(true);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [auth, addinsLoaded]);
   const loggedOut = () => {
     session.clear();
     setAuth('out');
   };
   return (
     <>
-      {auth === 'out' ? <Login onLogin={() => setAuth('in')} /> : <Shell onLogout={loggedOut} />}
+      {auth === 'out' ? (
+        <Login onLogin={() => setAuth('in')} />
+      ) : addinsLoaded ? (
+        <Shell onLogout={loggedOut} />
+      ) : (
+        <div class="page">
+          <Loading />
+        </div>
+      )}
       {auth !== 'out' && (
         <SessionGuard expired={auth === 'expired'} onRenewed={() => setAuth('in')} onLogout={loggedOut} />
       )}
@@ -41,6 +73,8 @@ function Shell(props: { onLogout: () => void }) {
   useEffect(() => {
     refreshChanges().catch(notify.error);
   }, []);
+  const nav = navigation();
+  const routes = nav.flatMap((g) => g.routes);
   const route = routes.find((r) => r.path === path) ?? routes[0];
 
   return (
@@ -53,11 +87,15 @@ function Shell(props: { onLogout: () => void }) {
         {nav.map((g) => (
           <div key={g.title}>
             <h3>{g.title}</h3>
-            {g.routes.map((r) => (
-              <a key={r.path} href={`#${r.path}`} aria-current={r === route ? 'page' : undefined}>
-                {r.title}
-              </a>
-            ))}
+            {g.routes.map((r) =>
+              r.when ? (
+                <ConditionalLink key={r.path} route={r} when={r.when} current={r === route} />
+              ) : (
+                <a key={r.path} href={`#${r.path}`} aria-current={r === route ? 'page' : undefined}>
+                  {r.title}
+                </a>
+              ),
+            )}
           </div>
         ))}
       </nav>
@@ -115,5 +153,28 @@ function Lazy(props: { load: () => Promise<ComponentType> }) {
     <div class="page">
       <Loading />
     </div>
+  );
+}
+
+// Re-checked whenever staged UCI data changes; the last answer is remembered so the menu does not shift on load.
+function ConditionalLink(props: { route: Route; when: () => Promise<boolean>; current: boolean }) {
+  const key = `nav-when:${props.route.path}`;
+  const check = useData(async () => {
+    const ok = await props.when();
+    localStorage.setItem(key, ok ? '1' : '0');
+    return ok;
+  }, [props.route.path]);
+  // A failed check keeps the entry reachable and says why, rather than hiding a page that may apply.
+  const show = check.status === 'error' || (check.status === 'ready' ? check.data : localStorage.getItem(key) === '1');
+  if (!show) return null;
+  return (
+    <a
+      href={`#${props.route.path}`}
+      aria-current={props.current ? 'page' : undefined}
+      title={check.error && `Could not check whether this page applies: ${check.error}`}
+    >
+      {props.route.title}
+      {check.error && ' (!)'}
+    </a>
   );
 }

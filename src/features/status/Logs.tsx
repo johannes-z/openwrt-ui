@@ -1,76 +1,115 @@
-import { useMemo, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useMemo, useRef, useState } from 'preact/hooks';
 import { useData } from '../../lib/hooks';
-import { exec } from '../../lib/rpc';
-import { Card, Check, ErrorBox, Loading, Page, Search, Tabs } from '../../ui/kit';
+import { call, errorText, exec, readFile } from '../../lib/rpc';
+import * as uci from '../../lib/uci';
+import { Button, Card, Check, ErrorBox, Loading, Page, Tabs } from '../../ui/kit';
+import {
+  FACILITIES,
+  filterLog,
+  type LogLine,
+  logPrefix,
+  parseDmesg,
+  parseLogEntries,
+  parseLogText,
+  type RawLogEntry,
+  SEVERITIES,
+} from './parse';
 
-const LEVELS = ['emerg', 'alert', 'crit', 'err', 'warn', 'notice', 'info', 'debug'] as const;
-type Level = (typeof LEVELS)[number];
+type Source = 'system' | 'kernel';
 
-interface Line {
-  text: string;
-  level: Level;
+const SEVERITY_LABEL = ['Emergency', 'Alert', 'Critical', 'Error', 'Warning', 'Notice', 'Info', 'Debug'];
+
+const num = (v: string) => (v.trim() === '' || Number.isNaN(Number(v)) ? undefined : Number(v));
+
+function toneOf(sev: number) {
+  return sev <= 3 ? 'log-err' : sev === 4 ? 'log-warn' : sev === 5 ? 'log-notice' : '';
 }
 
-const LINE = /^\w{3} \w{3} +\d+ [\d:]+ \d{4} \w+\.(\w+) /;
+// Formats log times like LuCI: in the router's zone and with its clock style settings.
+function timeFormatter(system: uci.Section | undefined) {
+  const zone = uci.opt(system, 'zonename')?.replaceAll(' ', '_') || undefined;
+  const hc = uci.opt(system, 'clock_hourcycle');
+  const opts: Intl.DateTimeFormatOptions = {
+    dateStyle: 'medium',
+    timeStyle: uci.opt(system, 'clock_timestyle') === '1' ? 'full' : 'long',
+    ...(hc === 'h11' || hc === 'h12' || hc === 'h23' || hc === 'h24' ? { hourCycle: hc } : {}),
+  };
+  try {
+    return new Intl.DateTimeFormat(undefined, { ...opts, timeZone: zone });
+  } catch {
+    return new Intl.DateTimeFormat(undefined, opts);
+  }
+}
 
-const toLevel = (v: string | undefined): Level => LEVELS.find((l) => l === v) ?? 'info';
-
-function parse(text: string, kernel: boolean): Line[] {
-  return text
-    .split('\n')
-    .filter(Boolean)
-    .map((t) => {
-      if (kernel) return { text: t, level: /error|fail/i.test(t) ? 'err' : 'info' };
-      return { text: t, level: toLevel(LINE.exec(t)?.[1]) };
+async function systemLog(rows: number) {
+  const [system] = (await uci.load('system')).filter((s) => s['.type'] === 'system');
+  const fmt = timeFormatter(system);
+  try {
+    const r = await call<{ log?: RawLogEntry[] }>('log', 'read', { lines: rows, stream: false, oneshot: true });
+    return parseLogEntries(r.log ?? []).map((l) => ({
+      ...l,
+      stamp: l.time === undefined ? undefined : fmt.format(new Date(l.time)),
+    }));
+  } catch (e) {
+    // Without logd (e.g. syslog-ng) there is no ubus log; LuCI then reads the configured log file.
+    const file = uci.opt(system, 'log_file');
+    if (!file) throw e;
+    // The ACL grants only the usual /var/log/messages; other paths fail with a permission error.
+    const text = await readFile(file).catch((e2: unknown) => {
+      throw new Error(`No ubus log service, and log file ${file} is not readable: ${errorText(e2)}`);
     });
+    return parseLogText(text).slice(-rows);
+  }
+}
+
+async function kernelLog() {
+  const r = await exec('/bin/dmesg', ['-r']);
+  if (r.code !== 0) throw new Error(r.stderr || 'dmesg failed');
+  return parseDmesg(r.stdout);
 }
 
 export function Logs() {
-  const [tab, setTab] = useState<'system' | 'kernel'>('system');
-  const [q, setQ] = useState('');
-  const [minLevel, setMinLevel] = useState<Level>('debug');
+  const [tab, setTab] = useState<Source>('system');
+  const [facility, setFacility] = useState('');
+  const [facilityNot, setFacilityNot] = useState(false);
+  const [severity, setSeverity] = useState('');
+  const [severityNot, setSeverityNot] = useState(false);
+  const [text, setText] = useState('');
+  const [textNot, setTextNot] = useState(false);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [rangeNot, setRangeNot] = useState(false);
+  const [rows, setRows] = useState(1000);
   const [follow, setFollow] = useState(true);
-  const [newest, setNewest] = useState(true);
-  const log = useData(
-    async () => {
-      const r = tab === 'system' ? await exec('/sbin/logread') : await exec('/bin/dmesg');
-      if (r.code !== 0) throw new Error(r.stderr || 'log read failed');
-      return parse(r.stdout, tab === 'kernel');
-    },
-    [tab],
+  const [newest, setNewest] = useState(false);
+  const pre = useRef<HTMLPreElement>(null);
+
+  const log = useData<LogLine[]>(
+    () => (tab === 'system' ? systemLog(rows) : kernelLog()),
+    [tab, rows],
     follow ? 5000 : 0,
   );
 
   const lines = useMemo(() => {
-    const max = LEVELS.indexOf(minLevel);
-    const needle = q.toLowerCase();
-    const out = (log.data ?? []).filter(
-      (l) => LEVELS.indexOf(l.level) <= max && (!needle || l.text.toLowerCase().includes(needle)),
-    );
+    const out = filterLog(log.data ?? [], {
+      facility: tab === 'system' ? num(facility) : undefined,
+      facilityNot,
+      severity: num(severity),
+      severityNot,
+      text,
+      textNot,
+      from: tab === 'kernel' ? num(from) : undefined,
+      to: tab === 'kernel' ? num(to) : undefined,
+      rangeNot,
+    });
     return newest ? out.reverse() : out;
-  }, [log.data, q, minLevel, newest]);
+  }, [log.data, tab, facility, facilityNot, severity, severityNot, text, textNot, from, to, rangeNot, newest]);
+
+  const scroll = (top: boolean) => pre.current?.scrollTo({ top: top ? 0 : pre.current.scrollHeight });
 
   return (
-    <Page
-      title="Logs"
-      actions={
-        <>
-          <Search value={q} onInput={setQ} placeholder="Search log…" />
-          <select
-            style={{ width: 'auto' }}
-            value={minLevel}
-            onChange={(e) => setMinLevel(toLevel(e.currentTarget.value))}
-            aria-label="Minimum level"
-          >
-            {LEVELS.map((l) => (
-              <option key={l} value={l}>
-                {l} and above
-              </option>
-            ))}
-          </select>
-        </>
-      }
-    >
+    <Page title="Logs">
       <Tabs
         tabs={[
           ['system', 'System log'],
@@ -80,32 +119,101 @@ export function Logs() {
         onChange={setTab}
       />
       <ErrorBox error={log.error} />
+      <Card>
+        <div class="log-filters">
+          {tab === 'system' && (
+            <Filter label="Facility" not={facilityNot} onNot={setFacilityNot}>
+              <select value={facility} onChange={(e) => setFacility(e.currentTarget.value)} aria-label="Facility">
+                <option value="">Any</option>
+                {FACILITIES.map((f, i) => (
+                  <option key={i} value={i}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </Filter>
+          )}
+          <Filter label="Severity" not={severityNot} onNot={setSeverityNot}>
+            <select value={severity} onChange={(e) => setSeverity(e.currentTarget.value)} aria-label="Severity">
+              <option value="">Any</option>
+              {SEVERITIES.map((s, i) => (
+                <option key={s} value={i}>
+                  {SEVERITY_LABEL[i]} or more severe
+                </option>
+              ))}
+            </select>
+          </Filter>
+          <Filter label="Including" not={textNot} onNot={setTextNot}>
+            <input
+              type="search"
+              value={text}
+              placeholder="Text"
+              aria-label="Text filter"
+              onInput={(e) => setText(e.currentTarget.value)}
+            />
+          </Filter>
+          {tab === 'kernel' ? (
+            <Filter label="Time since boot (s)" not={rangeNot} onNot={setRangeNot}>
+              <span class="row" style={{ flexWrap: 'nowrap' }}>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={from}
+                  placeholder="from"
+                  aria-label="From time"
+                  onInput={(e) => setFrom(e.currentTarget.value)}
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={to}
+                  placeholder="to"
+                  aria-label="To time"
+                  onInput={(e) => setTo(e.currentTarget.value)}
+                />
+              </span>
+            </Filter>
+          ) : (
+            <label class="log-filter">
+              <span>Max rows</span>
+              <input
+                type="number"
+                min="1"
+                value={rows}
+                onChange={(e) => {
+                  const n = Math.floor(Number(e.currentTarget.value));
+                  if (n > 0) setRows(n);
+                }}
+              />
+            </label>
+          )}
+        </div>
+      </Card>
       <Card
         title={`${lines.length} lines`}
         actions={
           <>
             <Check label="Newest first" checked={newest} onChange={setNewest} />
             <Check label="Auto-refresh" checked={follow} onChange={setFollow} />
+            <Button small onClick={() => scroll(true)}>
+              Scroll to head
+            </Button>
+            <Button small onClick={() => scroll(false)}>
+              Scroll to tail
+            </Button>
           </>
         }
       >
         {log.status === 'loading' ? (
           <Loading lines={10} />
         ) : (
-          <pre class="output" style={{ maxHeight: '70vh' }}>
+          <pre ref={pre} class="output" style={{ maxHeight: '70vh' }}>
             {lines.map((l, i) => (
-              <div
-                key={i}
-                class={
-                  l.level === 'err' || l.level === 'crit' || l.level === 'alert' || l.level === 'emerg'
-                    ? 'log-err'
-                    : l.level === 'warn'
-                      ? 'log-warn'
-                      : l.level === 'notice'
-                        ? 'log-notice'
-                        : ''
-                }
-              >
+              <div key={i} class={toneOf(l.severity)}>
+                {l.stamp && <span class="muted">[{l.stamp}] </span>}
+                {tab === 'system' && <b>{logPrefix(l)}: </b>}
                 {l.text}
               </div>
             ))}
@@ -113,5 +221,20 @@ export function Logs() {
         )}
       </Card>
     </Page>
+  );
+}
+
+function Filter(props: { label: string; not: boolean; onNot: (v: boolean) => void; children: ComponentChildren }) {
+  return (
+    <div class="log-filter">
+      <span>{props.label}</span>
+      <div class="row" style={{ flexWrap: 'nowrap' }}>
+        <label class="check" title={`Invert the ${props.label.toLowerCase()} filter`}>
+          <input type="checkbox" checked={props.not} onChange={(e) => props.onNot(e.currentTarget.checked)} />
+          Not
+        </label>
+        {props.children}
+      </div>
+    </div>
   );
 }

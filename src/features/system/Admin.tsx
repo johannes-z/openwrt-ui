@@ -1,18 +1,18 @@
 import { useState } from 'preact/hooks';
 import { useDraft } from '../../lib/draft';
-import { useConfigs, useData } from '../../lib/hooks';
-import { call, readFile, writeFile } from '../../lib/rpc';
+import { useFeatures } from '../../lib/features';
+import { useConfigs } from '../../lib/hooks';
+import { call } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
 import { opt, options, type Section } from '../../lib/uci';
 import { AsyncButton, Card, Check, ErrorBox, Loading, Page, Select, Text } from '../../ui/kit';
 import { attempt } from '../../ui/toast';
-import { invalidKeyLines } from './sshKeys';
+import { SshKeys } from './AuthorizedKeys';
 import { Users } from './Users';
-
-const KEYS = '/etc/dropbear/authorized_keys';
 
 export function Admin() {
   const cfg = useConfigs('dropbear', 'uhttpd', 'network');
+  const feats = useFeatures();
   const dropbear = cfg.data?.dropbear.filter((s) => s['.type'] === 'dropbear') ?? [];
   const uhttpd = cfg.data?.uhttpd.find((s) => s['.type'] === 'uhttpd');
   const ifaces = cfg.data?.network.filter((s) => s['.type'] === 'interface').map((s) => s['.name']) ?? [];
@@ -26,12 +26,26 @@ export function Admin() {
           {uhttpd && <WebCard s={uhttpd} />}
         </div>
         <div class="stack">
-          {cfg.status === 'loading' ? (
+          {!feats.data?.dropbear ? (
+            feats.data && <p class="muted">Dropbear is not installed, so there is no SSH server to configure.</p>
+          ) : cfg.status === 'loading' ? (
             <Loading />
           ) : (
-            dropbear.map((s) => <SshCard key={s['.name']} s={s} ifaces={ifaces} />)
+            dropbear.map((s, i) => (
+              <SshCard key={`${s['.name']}:${JSON.stringify(options(s))}`} s={s} ifaces={ifaces} index={i} />
+            ))
           )}
-          <Keys />
+          {cfg.data && feats.data?.dropbear && (
+            <div class="row">
+              <AsyncButton
+                small
+                onClick={() => attempt(() => uci.add('dropbear', 'dropbear'), 'SSH instance added (staged)')}
+              >
+                Add SSH instance
+              </AsyncButton>
+            </div>
+          )}
+          {feats.data?.dropbear && <SshKeys />}
         </div>
       </div>
     </Page>
@@ -72,40 +86,75 @@ function Password() {
   );
 }
 
-function SshCard(props: { s: Section; ifaces: string[] }) {
+const isPort = (v: string) => /^\d+$/.test(v) && Number(v) <= 65535;
+
+function SshCard(props: { s: Section; ifaces: string[]; index: number }) {
   const d = useDraft(options(props.s));
-  const dirty = JSON.stringify(d.draft) !== JSON.stringify(options(props.s));
+  const [direct, setDirect] = useState(!!opt(props.s, 'DirectInterface'));
+  const after = { ...d.draft, [direct ? 'Interface' : 'DirectInterface']: '' };
+  const dirty =
+    JSON.stringify(after) !== JSON.stringify({ ...options(props.s), [direct ? 'Interface' : 'DirectInterface']: '' });
+  const portErr = d.str('Port') !== '' && !isPort(d.str('Port')) && 'A port from 0 to 65535';
   const onOff = (k: string, dflt: boolean) => ({
-    checked: d.draft[k] === undefined ? dflt : ['on', '1'].includes(d.str(k)),
+    checked: d.draft[k] === undefined || d.draft[k] === '' ? dflt : ['on', '1', 'yes', 'true'].includes(d.str(k)),
     onChange: (v: boolean) => d.set(k, v === dflt ? '' : v ? 'on' : 'off'),
   });
+  const ifaceKey = direct ? 'DirectInterface' : 'Interface';
   return (
     <Card
-      title={`SSH server${props.s['.anonymous'] ? '' : ` (${props.s['.name']})`}`}
+      title={`SSH instance ${props.s['.anonymous'] ? props.index + 1 : props.s['.name']}`}
       actions={
-        <AsyncButton
-          kind="primary"
-          small
-          disabled={!dirty}
-          onClick={() =>
-            attempt(() => uci.saveDiff('dropbear', props.s['.name'], options(props.s), d.draft), 'Changes staged')
-          }
-        >
-          Save
-        </AsyncButton>
+        <>
+          <AsyncButton
+            small
+            kind="danger"
+            onClick={() =>
+              confirm('Delete this SSH server instance?')
+                ? attempt(() => uci.remove('dropbear', props.s['.name']), 'Instance deleted (staged)')
+                : Promise.resolve()
+            }
+          >
+            Delete
+          </AsyncButton>
+          <AsyncButton
+            kind="primary"
+            small
+            disabled={!dirty || !!portErr}
+            onClick={() =>
+              attempt(() => uci.saveDiff('dropbear', props.s['.name'], options(props.s), after), 'Changes staged')
+            }
+          >
+            Save
+          </AsyncButton>
+        </>
       }
     >
-      <Text label="Port" value={d.str('Port')} onInput={(v) => d.set('Port', v)} placeholder="22" />
+      <Check label="Enable instance" checked={d.flag('enable', true)} onChange={(v) => d.setFlag('enable', v, true)} />
+      <Check
+        label="Bind to interface"
+        hint="Listen only on the interface's device instead of up to 10 of its addresses"
+        checked={direct}
+        onChange={setDirect}
+      />
       <Select
-        label="Listen on"
-        value={d.str('Interface')}
-        onChange={(v) => d.set('Interface', v)}
+        label="Interface"
+        hint={
+          direct
+            ? 'Listen only on the given interface or, if unspecified, on all'
+            : 'Listen on up to 10 IPs of the given interface or, if unspecified, on all interfaces'
+        }
+        value={d.str(ifaceKey)}
+        onChange={(v) => d.set(ifaceKey, v)}
         options={[['', 'all interfaces'], ...props.ifaces.map((i): [string, string] => [i, i])]}
       />
-      <Check label="Allow password login" {...onOff('PasswordAuth', true)} />
-      <Check label="Allow root password login" {...onOff('RootPasswordAuth', true)} />
-      <Check label="Allow remote hosts to connect to forwarded ports" {...onOff('GatewayPorts', false)} />
-      {opt(props.s, 'enable') === '0' && <div class="warnbox">This SSH instance is disabled.</div>}
+      <Text label="Port" value={d.str('Port')} onInput={(v) => d.set('Port', v)} placeholder="22" error={portErr} />
+      <Check label="Password authentication" {...onOff('PasswordAuth', true)} />
+      <Check label="Allow root logins with password" {...onOff('RootPasswordAuth', true)} />
+      <Check
+        label="Gateway ports"
+        hint="Allow remote hosts to connect to local SSH forwarded ports"
+        {...onOff('GatewayPorts', false)}
+      />
     </Card>
   );
 }
@@ -139,45 +188,6 @@ function WebCard(props: { s: Section }) {
         checked={d.flag('rfc1918_filter')}
         onChange={(v) => d.setFlag('rfc1918_filter', v)}
       />
-    </Card>
-  );
-}
-
-function Keys() {
-  const file = useData(() => readFile(KEYS));
-  const [text, setText] = useState<string>();
-  const value = text ?? file.data ?? '';
-  const bad = invalidKeyLines(value);
-  return (
-    <Card
-      title="SSH public keys"
-      actions={
-        <AsyncButton
-          kind="primary"
-          small
-          disabled={text === undefined || bad.length > 0}
-          onClick={() =>
-            attempt(async () => {
-              await writeFile(KEYS, value.trim() ? `${value.trim()}\n` : '');
-              setText(undefined);
-              file.reload();
-            }, 'Keys saved')
-          }
-        >
-          Save
-        </AsyncButton>
-      }
-    >
-      <ErrorBox
-        error={file.error ?? (bad.length ? `Not a valid public key: ${bad[0]?.slice(0, 40) ?? ''}…` : undefined)}
-      />
-      <textarea
-        value={value}
-        onInput={(e) => setText(e.currentTarget.value)}
-        placeholder="ssh-ed25519 AAAA… user@host"
-        style={{ minHeight: '120px' }}
-      />
-      <p class="muted small">One key per line. Saved directly to {KEYS}.</p>
     </Card>
   );
 }

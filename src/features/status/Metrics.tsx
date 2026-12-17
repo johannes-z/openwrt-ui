@@ -1,15 +1,48 @@
 import { useState } from 'preact/hooks';
 import * as dev from '../../lib/device';
 import { bytes, rate } from '../../lib/format';
-import { useData } from '../../lib/hooks';
-import { Chart } from '../../ui/Chart';
-import { Badge, Card, ErrorBox, Page, Table } from '../../ui/kit';
+import { setRouteParam, useData, useRoute } from '../../lib/hooks';
+import { Badge, Card, ErrorBox, Page, Table, Tabs } from '../../ui/kit';
 import { SignalBars } from '../../ui/SignalBars';
-import { INTERVAL, POINTS, useSampler } from './sampler';
+import { Connections } from './metrics/Connections';
+import { StatChart } from './metrics/StatChart';
+import { formatLink, parseLink } from './ports';
+import { WirelessGraphs } from './metrics/WirelessGraphs';
+import { useSampler } from './sampler';
+import { INTERVAL, POINTS } from './series';
+
+const faults = (st: dev.DevStats | undefined) => (st ? st.rx_errors + st.tx_errors + st.rx_dropped + st.tx_dropped : 0);
 
 const C = { a: '#2563eb', b: '#16a34a', c: '#f59e0b', d: '#9333ea', e: '#94a3b8' };
 
+type Tab = 'system' | 'wireless' | 'connections';
+const TABS: [Tab, string][] = [
+  ['system', 'System & traffic'],
+  ['wireless', 'Wireless'],
+  ['connections', 'Connections'],
+];
+
 export function Metrics() {
+  const { params } = useRoute();
+  const tab = TABS.find(([t]) => t === params.get('tab'))?.[0] ?? 'system';
+  return (
+    <Page
+      title="Metrics"
+      actions={
+        <span class="muted small">
+          Live, sampled every {INTERVAL / 1000}s · last {Math.round((POINTS * INTERVAL) / 60000)} min
+        </span>
+      }
+    >
+      <Tabs tabs={TABS} value={tab} onChange={(t) => setRouteParam('tab', t === 'system' ? '' : t)} />
+      {tab === 'system' && <SystemGraphs />}
+      {tab === 'wireless' && <WirelessGraphs />}
+      {tab === 'connections' && <Connections />}
+    </Page>
+  );
+}
+
+function SystemGraphs() {
   const s = useSampler();
   const devs = Object.keys(s.rates).sort();
   const [sel, setSel] = useState('');
@@ -26,14 +59,7 @@ export function Metrics() {
   const names = new Map(live.data?.leases.map((l) => [l.mac, l.hostname]));
 
   return (
-    <Page
-      title="Metrics"
-      actions={
-        <span class="muted small">
-          Live, sampled every {INTERVAL / 1000}s · last {Math.round((POINTS * INTERVAL) / 60000)} min
-        </span>
-      }
-    >
+    <>
       <ErrorBox error={s.error ?? live.error} />
       <div class="grid-2">
         <Card
@@ -53,8 +79,7 @@ export function Metrics() {
             </select>
           }
         >
-          <Chart
-            points={POINTS}
+          <StatChart
             format={rate}
             series={[
               { label: 'Download (rx)', color: C.a, values: r?.rx ?? [] },
@@ -63,16 +88,14 @@ export function Metrics() {
           />
         </Card>
         <Card title="CPU usage">
-          <Chart
-            points={POINTS}
+          <StatChart
             max={100}
             format={(v) => `${v.toFixed(0)} %`}
             series={[{ label: 'CPU', color: C.d, values: s.cpu }]}
           />
         </Card>
         <Card title="Load average">
-          <Chart
-            points={POINTS}
+          <StatChart
             format={(v) => v.toFixed(2)}
             series={[
               { label: '1 min', color: C.a, values: s.load[0] },
@@ -82,8 +105,7 @@ export function Metrics() {
           />
         </Card>
         <Card title="Memory">
-          <Chart
-            points={POINTS}
+          <StatChart
             stacked
             max={s.mem.total || undefined}
             format={(v) => bytes(v, 0)}
@@ -101,8 +123,7 @@ export function Metrics() {
           {s.conntrack.error ? (
             <p class="muted">Connection tracking unavailable: {s.conntrack.error}</p>
           ) : (
-            <Chart
-              points={POINTS}
+            <StatChart
               format={(v) => v.toFixed(0)}
               series={[{ label: 'Tracked', color: C.a, values: s.conntrack.count }]}
             />
@@ -158,12 +179,14 @@ export function Metrics() {
             {
               key: 'link',
               label: 'Link',
-              render: ([, d]) =>
-                d.carrier ? (
-                  <Badge tone="ok">{d.speed && d.speed !== '-1F' ? d.speed.replace('F', ' Mbit/s FD') : 'up'}</Badge>
+              render: ([, d]) => {
+                const link = parseLink(d.speed);
+                return d.carrier ? (
+                  <Badge tone="ok">{link ? formatLink(link) : 'up'}</Badge>
                 ) : (
                   <Badge tone="bad">no link</Badge>
-                ),
+                );
+              },
             },
             {
               key: 'rxr',
@@ -197,16 +220,15 @@ export function Metrics() {
               key: 'err',
               label: 'Errors / drops',
               render: ([, d]) => {
-                const st = d.statistics;
-                const n = st ? st.rx_errors + st.tx_errors + st.rx_dropped + st.tx_dropped : 0;
+                const n = faults(d.statistics);
                 return <Badge tone={n ? 'warn' : 'muted'}>{n}</Badge>;
               },
-              sort: ([, d]) => (d.statistics?.rx_dropped ?? 0) + (d.statistics?.rx_errors ?? 0),
+              sort: ([, d]) => -faults(d.statistics),
               class: 'right',
             },
           ]}
         />
       </Card>
-    </Page>
+    </>
   );
 }

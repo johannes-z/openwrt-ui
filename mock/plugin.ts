@@ -4,17 +4,23 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import { writeBackup } from './backup.ts';
+import { hardware } from './hardware.ts';
 import { Runtime } from './runtime.ts';
-import { dispatch, sessionCanWrite } from './ubus.ts';
+import { mtdBlock } from './system.ts';
+import { cgiExec, dispatch, list, sessionCanWrite } from './ubus.ts';
 import { UciStore } from './uci-store.ts';
 
-const ROOT = join(import.meta.dirname, '.state');
+const HW = hardware();
+// The default profile keeps the original paths so existing mock state survives.
+const suffix = HW.id === 'flint2' ? '' : `-${HW.id}`;
+const ROOT = join(import.meta.dirname, `.state${suffix}`);
 const CONFIG_DIR = join(ROOT, 'config');
-const SEED_DIR = join(import.meta.dirname, 'seed');
+const SEED_DIR = join(import.meta.dirname, `seed${suffix}`);
 
 interface RpcRequest {
   id: number;
   method: string;
+  // "list" carries object names instead.
   params: [string, string, string, Record<string, unknown>];
 }
 
@@ -41,12 +47,12 @@ export function mockUbus(): Plugin {
         console.log(`[mock] applied: ${configs.join(', ')} -> ${CONFIG_DIR}`);
         rt.onApply(configs);
       });
-      const rt = new Runtime(ROOT, (name) => uci.live(name));
+      const rt = new Runtime(ROOT, (name) => uci.live(name), HW);
       // Uploaded files (firmware, backups) stay in memory like /tmp on the router.
       const uploads = new Map<string, Buffer>();
       const ctx = { uci, rt, uploads };
       console.log(
-        `[mock] ubus mock active, configs in ${CONFIG_DIR}. Login: root with empty password (until changed).`,
+        `[mock] ubus mock active (${HW.model}), configs in ${CONFIG_DIR}. Login: root with empty password (until changed).`,
       );
 
       server.middlewares.use('/ubus', (req, res, next) => {
@@ -56,6 +62,7 @@ export function mockUbus(): Plugin {
           const reqs = Array.isArray(raw) ? raw : [raw];
           const replies = await Promise.all(
             reqs.map(async (r) => {
+              if (r.method === 'list') return { jsonrpc: '2.0', id: r.id, result: list(r.params, rt) };
               const [sid, object, method, args] = r.params;
               const result = await dispatch(sid, object, method, args ?? {}, ctx);
               return Array.isArray(result)
@@ -91,6 +98,51 @@ export function mockUbus(): Plugin {
         });
       });
 
+      server.middlewares.use('/cgi-bin/cgi-exec', (req, res, next) => {
+        if (req.method !== 'POST') return next();
+        void (async () => {
+          const form = new URLSearchParams((await body(req)).toString());
+          const stdout = await cgiExec(
+            form.get('sessionid') ?? '',
+            form.get('command') ?? '',
+            form.get('stderr') === '1',
+            ctx,
+          );
+          if (stdout === undefined) {
+            res.statusCode = 403;
+            return res.end('Access to command denied by ACL');
+          }
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.end(stdout);
+        })().catch((e: unknown) => {
+          res.statusCode = 500;
+          res.end(String(e));
+        });
+      });
+
+      // Only raw flash partitions are simulated; other paths answer 404.
+      server.middlewares.use('/cgi-bin/cgi-download', (req, res, next) => {
+        if (req.method !== 'POST') return next();
+        void (async () => {
+          const form = new URLSearchParams((await body(req)).toString());
+          if (!sessionCanWrite(form.get('sessionid') ?? '')) {
+            res.statusCode = 403;
+            return res.end('Access to path denied by ACL');
+          }
+          const data = mtdBlock(form.get('path') ?? '', rt);
+          if (!data) {
+            res.statusCode = 404;
+            return res.end('No such file or directory');
+          }
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.setHeader('Content-Disposition', `attachment; filename="${form.get('filename') ?? 'download.bin'}"`);
+          res.end(data);
+        })().catch((e: unknown) => {
+          res.statusCode = 500;
+          res.end(String(e));
+        });
+      });
+
       server.middlewares.use('/cgi-bin/cgi-upload', (req, res, next) => {
         if (req.method !== 'POST') return next();
         void (async () => {
@@ -103,17 +155,20 @@ export function mockUbus(): Plugin {
           const file = form.get('filedata');
           const filename = form.get('filename');
           const sid = form.get('sessionid');
-          if (typeof sid !== 'string' || !sessionCanWrite(sid)) {
-            res.statusCode = 403;
-            return res.end('Access to upload denied');
-          }
+          // cgi-io answers failures with HTTP 200 and a JSON failure description.
+          if (typeof sid !== 'string' || !sessionCanWrite(sid))
+            return json(res, { message: 'Upload permission denied', failure: [13, 'Permission denied'] });
           if (!(file instanceof Blob) || typeof filename !== 'string') {
             res.statusCode = 400;
             return res.end('filename and filedata are required');
           }
           const data = Buffer.from(await file.arrayBuffer());
           uploads.set(filename, data);
-          json(res, { size: file.size, checksum: 'mock', sha256sum: createHash('sha256').update(data).digest('hex') });
+          json(res, {
+            size: file.size,
+            checksum: createHash('md5').update(data).digest('hex'),
+            sha256sum: createHash('sha256').update(data).digest('hex'),
+          });
         })().catch((e: unknown) => {
           res.statusCode = 500;
           res.end(String(e));

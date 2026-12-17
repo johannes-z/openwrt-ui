@@ -1,47 +1,28 @@
-import { useState } from 'preact/hooks';
-import { useDraft } from '../../lib/draft';
 import { intToIp4 } from '../../lib/net';
 import { sortedInterfaces, sortInterfaces } from '../../lib/order';
 import * as uci from '../../lib/uci';
-import { bool, opt, options, type Section } from '../../lib/uci';
-import {
-  AsyncButton,
-  Badge,
-  Button,
-  Card,
-  Check,
-  ErrorBox,
-  ListInput,
-  Loading,
-  Modal,
-  Page,
-  SaveFooter,
-  Select,
-  Table,
-  Text,
-} from '../../ui/kit';
+import { bool, opt, type Section } from '../../lib/uci';
+import { AsyncButton, Badge, Card, ErrorBox, Loading, Page, Table } from '../../ui/kit';
 import { attempt } from '../../ui/toast';
 import { useDhcp } from './data';
-import { ifaceSubnet } from './model';
 
-const V6_MODES: [string, string][] = [
-  ['', 'disabled'],
-  ['server', 'server'],
-  ['relay', 'relay'],
-  ['hybrid', 'hybrid'],
-];
+// The DHCP server is edited in the interface dialog's DHCP tab, as in LuCI; this page is an overview.
+const editHref = (iface: string) => `#/network/interfaces?edit=${encodeURIComponent(iface)}&tab=dhcp`;
+
+const ifaceOf = (s: Section) => opt(s, 'interface') ?? s['.name'];
 
 export function Pools() {
   const x = useDhcp();
-  const [editing, setEditing] = useState<{ s?: Section; iface: string }>();
   const sections = sortInterfaces(
     x.dhcp.filter((s) => s['.type'] === 'dhcp'),
-    (s) => opt(s, 'interface') ?? s['.name'],
+    ifaceOf,
     x.network,
     x.firewall,
   );
+  const hasPool = (s: Section) => x.pools.some((p) => p.section === s);
+  const exists = (iface: string) => x.network.some((n) => n['.type'] === 'interface' && n['.name'] === iface);
   const withoutPool = sortedInterfaces(x.network, x.firewall).filter(
-    (n) => opt(n, 'proto') === 'static' && !sections.some((s) => (opt(s, 'interface') ?? s['.name']) === n['.name']),
+    (n) => !sections.some((s) => ifaceOf(s) === n['.name']),
   );
 
   return (
@@ -52,10 +33,10 @@ export function Pools() {
           <select
             style={{ width: 'auto' }}
             value=""
-            onChange={(e) => setEditing({ iface: e.currentTarget.value })}
-            aria-label="Add pool for interface"
+            onChange={(e) => (location.hash = editHref(e.currentTarget.value))}
+            aria-label="Set up a DHCP server for an interface"
           >
-            <option value="">Add pool for…</option>
+            <option value="">Set up DHCP server for…</option>
             {withoutPool.map((n) => (
               <option key={n['.name']} value={n['.name']}>
                 {n['.name']}
@@ -74,12 +55,18 @@ export function Pools() {
             rows={sections}
             rowKey={(s) => s['.name']}
             columns={[
-              { key: 'if', label: 'Interface', render: (s) => <b>{opt(s, 'interface') ?? s['.name']}</b> },
+              { key: 'if', label: 'Interface', render: (s) => <b>{ifaceOf(s)}</b> },
               {
                 key: 'st',
                 label: 'DHCPv4',
                 render: (s) =>
-                  bool(s, 'ignore') ? <Badge>off</Badge> : <Badge tone="ok">{opt(s, 'dhcpv4') ?? 'server'}</Badge>,
+                  bool(s, 'ignore') ? (
+                    <Badge>ignored</Badge>
+                  ) : opt(s, 'dhcpv4') === 'server' ? (
+                    <Badge tone="ok">server</Badge>
+                  ) : (
+                    <Badge>{opt(s, 'dhcpv4') ?? 'default'}</Badge>
+                  ),
               },
               {
                 key: 'range',
@@ -95,12 +82,14 @@ export function Pools() {
                   );
                 },
               },
-              { key: 'size', label: 'Size', render: (s) => opt(s, 'limit') ?? '150' },
-              { key: 'lt', label: 'Lease time', render: (s) => opt(s, 'leasetime') ?? '12h' },
+              { key: 'size', label: 'Limit', render: (s) => (hasPool(s) ? (opt(s, 'limit') ?? '150') : '—') },
+              { key: 'lt', label: 'Lease time', render: (s) => (hasPool(s) ? (opt(s, 'leasetime') ?? '12h') : '—') },
               {
                 key: 'v6',
-                label: 'DHCPv6 / RA',
-                render: (s) => `${opt(s, 'dhcpv6') ?? 'disabled'} / ${opt(s, 'ra') ?? 'disabled'}`,
+                label: 'RA / DHCPv6 / NDP',
+                render: (s) =>
+                  [opt(s, 'ra'), opt(s, 'dhcpv6'), opt(s, 'ndp')].map((m) => m ?? 'disabled').join(' / ') +
+                  (bool(s, 'master') ? ' (master)' : ''),
               },
               {
                 key: 'used',
@@ -111,109 +100,30 @@ export function Pools() {
                 key: 'act',
                 label: '',
                 class: 'actions',
-                render: (s) => (
-                  <Button small onClick={() => setEditing({ s, iface: opt(s, 'interface') ?? s['.name'] })}>
-                    Edit
-                  </Button>
-                ),
+                render: (s) =>
+                  exists(ifaceOf(s)) ? (
+                    <a class="btn sm" href={editHref(ifaceOf(s))}>
+                      Edit
+                    </a>
+                  ) : (
+                    <AsyncButton
+                      small
+                      kind="danger"
+                      title="The interface of this DHCP section does not exist"
+                      onClick={() =>
+                        confirm(`Delete the DHCP section of the missing interface "${ifaceOf(s)}"?`)
+                          ? attempt(() => uci.remove('dhcp', s['.name']), 'DHCP section deleted (staged)')
+                          : Promise.resolve()
+                      }
+                    >
+                      Delete orphan
+                    </AsyncButton>
+                  ),
               },
             ]}
           />
         )}
       </Card>
-      {editing && (
-        <PoolEditor s={editing.s} iface={editing.iface} network={x.network} onClose={() => setEditing(undefined)} />
-      )}
     </Page>
-  );
-}
-
-function PoolEditor(props: { s?: Section; iface: string; network: Section[]; onClose: () => void }) {
-  const d = useDraft(
-    props.s ? options(props.s) : { interface: props.iface, start: '100', limit: '150', leasetime: '12h' },
-  );
-  const sn = ifaceSubnet(props.network.find((n) => n['.name'] === props.iface));
-  const start = Number(d.str('start') || 100);
-  const limit = Number(d.str('limit') || 150);
-  const size = sn ? sn.net.broadcast - sn.net.network - 1 : 0;
-  const errors = {
-    start: !(start > 0 && start < size) && `Must be between 1 and ${size - 1}`,
-    limit: !(limit > 0) && 'Must be positive',
-  };
-  const overflow = sn && start + limit - 1 > size;
-  const invalid = Object.values(errors).some(Boolean);
-
-  return (
-    <Modal
-      title={`DHCP pool · ${props.iface}`}
-      onClose={props.onClose}
-      footer={
-        <SaveFooter
-          onClose={props.onClose}
-          invalid={invalid}
-          save={async () => {
-            const sec = props.s?.['.name'] ?? (await uci.add('dhcp', 'dhcp', {}, props.iface));
-            await uci.saveDiff('dhcp', sec, props.s ? options(props.s) : {}, d.draft);
-          }}
-        >
-          {props.s && (
-            <AsyncButton
-              kind="danger"
-              onClick={() =>
-                confirm('Delete this DHCP pool?')
-                  ? attempt(async () => {
-                      if (props.s) await uci.remove('dhcp', props.s['.name']);
-                      props.onClose();
-                    })
-                  : Promise.resolve()
-              }
-            >
-              Delete pool
-            </AsyncButton>
-          )}
-          <span class="grow" />
-        </SaveFooter>
-      }
-    >
-      <Check
-        label="Disable DHCPv4 on this interface"
-        checked={d.flag('ignore')}
-        onChange={(v) => d.setFlag('ignore', v)}
-      />
-      <Text label="Start offset" value={d.str('start')} onInput={(v) => d.set('start', v)} error={errors.start} />
-      <Text label="Pool size" value={d.str('limit')} onInput={(v) => d.set('limit', v)} error={errors.limit} />
-      {sn && (
-        <div class={overflow ? 'warnbox' : 'note'}>
-          Range {intToIp4(sn.net.network + start)} –{' '}
-          {intToIp4(Math.min(sn.net.network + start + limit - 1, sn.net.broadcast - 1))}
-          {overflow && ' — exceeds the subnet and will be truncated'}
-        </div>
-      )}
-      <Text
-        label="Lease time"
-        value={d.str('leasetime')}
-        onInput={(v) => d.set('leasetime', v)}
-        hint="e.g. 12h, 30m, 7d, infinite"
-      />
-      <Check
-        label="Force (serve even if another DHCP server is detected)"
-        checked={d.flag('force')}
-        onChange={(v) => d.setFlag('force', v)}
-      />
-      <Select label="DHCPv6 service" value={d.str('dhcpv6')} onChange={(v) => d.set('dhcpv6', v)} options={V6_MODES} />
-      <Select label="Router advertisement" value={d.str('ra')} onChange={(v) => d.set('ra', v)} options={V6_MODES} />
-      <ListInput
-        label="DHCP options"
-        values={d.arr('dhcp_option')}
-        onChange={(v) => d.set('dhcp_option', v)}
-        placeholder="6,1.1.1.1"
-        validate={(v) => /^(option6?:|tag:)?[\w-]+,/.test(v)}
-        hint={
-          <>
-            Code,value pairs, e.g. <code>6,1.1.1.1,9.9.9.9</code> (DNS servers) or <code>3,192.168.1.2</code> (gateway).
-          </>
-        }
-      />
-    </Modal>
   );
 }

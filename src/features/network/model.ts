@@ -1,13 +1,5 @@
 import { list, opt, type Section } from '../../lib/uci';
 
-export const PROTOS: [string, string][] = [
-  ['static', 'Static address'],
-  ['dhcp', 'DHCP client'],
-  ['dhcpv6', 'DHCPv6 client'],
-  ['pppoe', 'PPPoE'],
-  ['none', 'Unmanaged'],
-];
-
 export function dhcpOf(dhcp: Section[], iface: string) {
   return dhcp.find((s) => s['.type'] === 'dhcp' && opt(s, 'interface') === iface);
 }

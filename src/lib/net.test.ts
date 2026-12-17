@@ -1,5 +1,16 @@
 import { expect, test } from 'bun:test';
-import { inSubnet, intToIp4, ip4ToInt, isPortRange, maskToPrefix, parseCidr4, prefixToMask, subnet } from './net';
+import {
+  inSubnet,
+  intToIp4,
+  ip4ToInt,
+  ip6Bytes,
+  isIp6,
+  isPortRange,
+  maskToPrefix,
+  parseCidr4,
+  prefixToMask,
+  subnet,
+} from './net';
 
 test('converts between dotted IPv4 and integers', () => {
   expect(ip4ToInt('192.168.1.1')).toBe(3232235777);
@@ -30,4 +41,17 @@ test('validates ports and ranges', () => {
   expect(isPortRange('5000-5010')).toBe(true);
   expect(isPortRange('5010-5000')).toBe(false);
   expect(isPortRange('70000')).toBe(false);
+});
+
+test('expands IPv6 addresses', () => {
+  expect(ip6Bytes('::')).toEqual(Array<number>(16).fill(0));
+  expect(ip6Bytes('1:2:3:4:5:6:7:8')?.length).toBe(16);
+  expect(ip6Bytes('1::2::3')).toBeUndefined();
+  expect(ip6Bytes('1:2:3:4:5:6:7')).toBeUndefined();
+  expect(ip6Bytes('::ffff:192.0.2.1')?.slice(10)).toEqual([255, 255, 192, 0, 2, 1]);
+});
+
+test('validates IPv6 addresses strictly', () => {
+  expect(['::1', '2001:db8::1', 'fe80::1:2:3:4', '::ffff:192.0.2.1'].every(isIp6)).toBe(true);
+  expect(['1.2.3.4', ':::', '2001:db8::1::2', '12345::', 'fe80::g'].some(isIp6)).toBe(false);
 });

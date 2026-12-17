@@ -1,78 +1,183 @@
 import { useState } from 'preact/hooks';
+import { protocolProvider } from '../../addins/catalog';
+import { installedAddins } from '../../addins/registry';
+import * as dev from '../../lib/device';
 import { useDraft } from '../../lib/draft';
-import { intToIp4, isIp4, isIp6, maskToPrefix, parseCidr4, prefixToMask, subnet } from '../../lib/net';
+import type { Features } from '../../lib/features';
+import { useData } from '../../lib/hooks';
+import { parseCidr4, prefixToMask } from '../../lib/net';
+import { exec, RpcError, UBUS_PERMISSION_DENIED } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
 import { list, opt, options, type Section } from '../../lib/uci';
 import { assignZone, zoneOf, zones } from '../../lib/zones';
-import { Check, ErrorBox, ListInput, Modal, SaveFooter, Select, Tabs, Text } from '../../ui/kit';
-import { dhcpOf, isValidIfaceName, PROTOS } from './model';
+import { Button, Check, ErrorBox, Facts, Loading, Modal, SaveFooter, Select, Tabs, Text } from '../../ui/kit';
+import { AdvancedOptions, advancedErrors, dnsShown } from './AdvancedOptions';
+import { type DhcpContext, DhcpServer, dhcpErrors, hasErrors } from './DhcpServer';
+import {
+  dnsNeedsPeerdnsOff,
+  hasPeerdns,
+  hasSourcefilter,
+  ifaceErrors,
+  ip6Prefixes,
+  isDeviceName,
+  prefixClasses,
+  type ProtoHandlers,
+} from './iface';
+import { roles } from '../dhcp/daemons';
+import { dhcpOf, isValidIfaceName } from './model';
+import { protoKeys, protoLabel } from './protocol';
+import { isVirtual, loadedProtocol, loadProtocol, protocolInfo } from './protocols';
+import { initialAddrs, StaticAddress, staticErrors } from './StaticAddress';
 
-const PROTO_KEYS: Record<string, string[]> = {
-  static: ['ipaddr', 'netmask', 'gateway', 'broadcast', 'ip6addr', 'ip6gw'],
-  dhcp: ['hostname', 'clientid', 'vendorid', 'broadcast'],
-  dhcpv6: ['reqaddress', 'reqprefix'],
-  pppoe: ['username', 'password', 'service', 'ac'],
-};
+export type EditorTab = 'general' | 'advanced' | 'firewall' | 'dhcp';
 
-function initialAddrs(s: Section | undefined): string[] {
-  const mask = opt(s, 'netmask');
-  return list(s, 'ipaddr').map((a) => (a.includes('/') || !mask ? a : `${a}/${maskToPrefix(mask) ?? 24}`));
-}
-
-export function InterfaceEditor(props: {
-  section?: Section;
+export interface EditorEnv {
   network: Section[];
   firewall: Section[];
   dhcp: Section[];
-  deviceNames: string[];
-  onClose: () => void;
-}) {
+  system: Section[];
+  dump: dev.IfaceStatus[];
+  devices: Record<string, dev.DevStatus>;
+  handlers: ProtoHandlers;
+  features: Features;
+  rtTables: [number, string][];
+}
+
+type DhcpMode = 'none' | 'existing' | 'new' | 'remove';
+
+// The L3 device's IPv6 MTU and hop limit, LuCI's placeholders for RA MTU and hop limit; read-only users may not read them.
+async function ipv6Conf(device: string | undefined) {
+  if (!device) return {};
+  const read = async (key: string) => {
+    try {
+      const r = await exec('/bin/cat', [`/proc/sys/net/ipv6/conf/${device}/${key}`]);
+      return r.code === 0 ? r.stdout.trim() : undefined;
+    } catch (e) {
+      if (e instanceof RpcError && e.code === UBUS_PERMISSION_DENIED) return undefined;
+      throw e;
+    }
+  };
+  const [mtu, hoplimit] = await Promise.all([read('mtu'), read('hop_limit')]);
+  return { mtu, hoplimit };
+}
+
+export function InterfaceEditor(props: { section?: Section; env: EditorEnv; tab?: EditorTab; onClose: () => void }) {
+  const { env } = props;
   const s = props.section;
   const isNew = !s;
+  const initialProto = s ? (opt(s, 'proto') ?? 'none') : 'static';
   const d = useDraft(s ? options(s) : { proto: 'static' });
   const [name, setName] = useState(s?.['.name'] ?? '');
-  const [tab, setTab] = useState<'general' | 'advanced' | 'firewall' | 'dhcp'>('general');
+  const [tab, setTab] = useState<EditorTab>(props.tab ?? 'general');
   const [addrs, setAddrs] = useState(initialAddrs(s));
-  const zoneBefore = s ? (opt(zoneOf(props.firewall, s['.name']), 'name') ?? '') : '';
+  const zoneBefore = s ? (opt(zoneOf(env.firewall, s['.name']), 'name') ?? '') : '';
   const [zone, setZone] = useState(zoneBefore);
-  const dhcpSec = s ? dhcpOf(props.dhcp, s['.name']) : undefined;
-  const dh = useDraft(dhcpSec ? options(dhcpSec) : { start: '100', limit: '150', leasetime: '12h' });
-  const [dhcpOn, setDhcpOn] = useState(dhcpSec ? !uci.bool(dhcpSec, 'ignore') : false);
-  const proto = d.str('proto');
+  const dhcpSec = s ? dhcpOf(env.dhcp, s['.name']) : undefined;
+  const dh = useDraft(dhcpSec ? options(dhcpSec) : {});
+  const [dhcpMode, setDhcpMode] = useState<DhcpMode>(dhcpSec ? 'existing' : 'none');
 
-  const errors = {
+  const id = s?.['.name'] ?? name;
+  const proto = d.str('proto') || 'none';
+  // Re-renders once the protocol's family has loaded.
+  const loading = useData(() => loadProtocol(proto), [proto]);
+  const def = loadedProtocol(proto);
+  const info = protocolInfo(proto);
+  const defLoading = info !== undefined && !def;
+  const provider = info ? undefined : protocolProvider(proto);
+  const handler = env.handlers[proto];
+  const virtual = handler?.noDevice ?? info?.virtual ?? false;
+  const peerdns = def?.peerdns ?? hasPeerdns(proto);
+  const daemons = roles(env.features, env.dhcp);
+  const status = env.dump.find((x) => x.interface === id);
+  const conf = useData(() => ipv6Conf(status?.l3_device), [status?.l3_device]);
+
+  const devices = [
+    ...new Set([
+      ...Object.keys(env.devices).filter((n) => n !== 'lo'),
+      ...env.network.filter((x) => x['.type'] === 'device').map((x) => opt(x, 'name') ?? ''),
+    ]),
+  ]
+    .filter(Boolean)
+    .sort();
+  const aliases = env.network
+    .filter((x) => x['.type'] === 'interface' && x['.name'] !== id && x['.name'] !== 'loopback')
+    .map((x) => `@${x['.name']}`);
+  const wans = env.dump.filter((x) => x.interface !== id && dev.gateway(x));
+  const [onlyWan] = wans;
+  const wanGateway = wans.length === 1 && onlyWan ? `${dev.gateway(onlyWan) ?? ''} (${onlyWan.interface})` : undefined;
+
+  const ntp = env.system.find((x) => x['.type'] === 'timeserver');
+  const showDns = dnsShown(d, peerdns && dnsNeedsPeerdnsOff(proto));
+  const staticErr = staticErrors(d, addrs);
+  const generalErrors = {
     name:
       isNew &&
       (!isValidIfaceName(name)
         ? 'Use 1–15 letters, digits or underscores'
-        : props.network.some((x) => x['.name'] === name)
-          ? 'Name already in use'
-          : false),
-    addrs:
-      proto === 'static' &&
-      (addrs.length === 0
-        ? 'At least one IPv4 address is required'
-        : addrs.some((a) => !parseCidr4(a)) && 'Use the form 192.168.1.1/24'),
-    gateway: d.str('gateway') !== '' && !isIp4(d.str('gateway')) && 'Invalid IPv4 address',
-    dns: d.arr('dns').some((x) => !isIp4(x) && !isIp6(x)) && 'Invalid DNS server address',
-    mtu:
-      d.str('mtu') !== '' && !(Number(d.str('mtu')) >= 576 && Number(d.str('mtu')) <= 9200) && 'MTU must be 576–9200',
-    start: dhcpOn && !(Number(dh.str('start')) > 0) && 'Must be a positive number',
-    limit: dhcpOn && !(Number(dh.str('limit')) > 0) && 'Must be a positive number',
+        : env.network.some((x) => x['.name'] === name) && 'Name already in use'),
+    device: !virtual && d.str('device') !== '' && !isDeviceName(d.str('device')) && 'Invalid device name',
+    ...(proto === 'static' ? staticErr : {}),
   };
-  const invalid = Object.values(errors).some(Boolean);
+  const protoErrors = Object.entries(def?.validate?.(d) ?? {}).filter(
+    (e): e is [string, string] => typeof e[1] === 'string' && e[1] !== '',
+  );
+  const advErrors = advancedErrors(d, showDns);
+  const dhcpCtx: DhcpContext = {
+    proto,
+    iface: id,
+    dhcp: env.dhcp,
+    daemons,
+    addrs,
+    ntpSuggestions: [
+      ...new Set([
+        ...list(ntp, 'server'),
+        // Own addresses only help clients when this router runs an NTP server.
+        ...(uci.bool(ntp, 'enable_server')
+          ? env.dump.flatMap((x) => [...dev.ipv4(x), ...dev.ipv6(x)].map((a) => a.split('/')[0] ?? ''))
+          : []),
+      ]),
+    ].filter(Boolean),
+    raMtu: conf.data?.mtu,
+    raHoplimit: conf.data?.hoplimit,
+  };
+  const dhcpActive = dhcpMode === 'existing' || dhcpMode === 'new';
+  const dhcpErr = dhcpErrors(dh, dhcpCtx);
+  const bad = {
+    general: hasErrors(generalErrors),
+    advanced: hasErrors(advErrors),
+    dhcp: dhcpActive && Object.values(dhcpErr).some(hasErrors),
+    proto: protoErrors.length > 0,
+  };
+  const invalid = defLoading || Object.values(bad).some(Boolean);
+  const problems = [
+    ...protoErrors.map(([k, m]) => `${k}: ${m}`),
+    ...(['general', 'advanced', 'dhcp'] as const)
+      .filter((t) => bad[t] && t !== tab)
+      .map((t) => `Fix the errors on the ${t === 'dhcp' ? 'DHCP server' : t} tab.`),
+  ];
 
-  const first = parseCidr4(addrs[0] ?? '');
-  const net = first ? subnet(first.ip, first.prefix) : undefined;
-  const poolStart = net ? net.network + Number(dh.str('start')) : 0;
-  const poolEnd = poolStart + Number(dh.str('limit')) - 1;
+  const setupDhcp = () => {
+    dh.set('interface', id);
+    if (proto === 'static') {
+      dh.set('leasetime', '12h');
+      dh.set('dhcpv4', 'server');
+    } else dh.set('ignore', '1');
+    setDhcpMode('new');
+  };
 
   const save = async () => {
-    const id = s?.['.name'] ?? name;
     const after = { ...d.draft };
-    for (const [p, keys] of Object.entries(PROTO_KEYS))
-      if (p !== proto) for (const k of keys) if (!PROTO_KEYS[proto]?.includes(k)) after[k] = '';
-    if (proto === 'static') {
+    if (proto !== initialProto) {
+      const [keep, old] = await Promise.all([protoKeys(proto), protoKeys(initialProto)]);
+      // The device selector of a non-virtual protocol shows "device", so the user decides it there.
+      for (const k of old) if (!keep.includes(k) && (k !== 'device' || virtual)) after[k] = '';
+      if (!peerdns) after.peerdns = '';
+      if (!hasSourcefilter(proto)) after.sourcefilter = '';
+      // Modem, external and batman VLAN protocols keep "device" as their own option.
+      if (virtual && !keep.includes('device')) after.device = '';
+    }
+    // Rewriting unchanged addresses would turn a CIDR ipaddr into ipaddr + netmask.
+    if (proto === 'static' && JSON.stringify(addrs) !== JSON.stringify(initialAddrs(s))) {
       const parsed = addrs.map((a) => parseCidr4(a)).filter((c) => c !== undefined);
       const [only] = parsed;
       if (parsed.length === 1 && only) {
@@ -85,17 +190,29 @@ export function InterfaceEditor(props: {
     }
     if (isNew) await uci.add('network', 'interface', {}, id);
     await uci.saveDiff('network', id, s ? options(s) : {}, after);
-    if (zone !== zoneBefore) await assignZone(props.firewall, id, zone);
-    if (proto === 'static' && (dhcpOn || dhcpSec)) {
-      const dhcpAfter = { ...dh.draft, interface: id, ignore: dhcpOn ? '' : '1' };
-      if (dhcpSec) await uci.saveDiff('dhcp', dhcpSec['.name'], options(dhcpSec), dhcpAfter);
-      else await uci.add('dhcp', 'dhcp', dhcpAfter, id);
+    if (zone !== zoneBefore) await assignZone(env.firewall, id, zone);
+    if (dhcpMode === 'remove' && dhcpSec) await uci.remove('dhcp', dhcpSec['.name']);
+    else if (dhcpMode === 'existing' && dhcpSec)
+      await uci.saveDiff('dhcp', dhcpSec['.name'], options(dhcpSec), dh.draft);
+    else if (dhcpMode === 'new') {
+      // A section named after the interface would retype an existing section of that name, e.g. a dnsmasq instance.
+      const taken = env.dhcp.some((x) => x['.name'] === id);
+      await uci.add('dhcp', 'dhcp', { ...dh.draft, interface: id }, taken ? undefined : id);
     }
   };
 
+  const tabLabel = (t: EditorTab, l: string, err: boolean): [EditorTab, string] => [t, err ? `${l} (invalid)` : l];
+  const hasFirewall = env.features.firewall || env.features.firewall4;
+  // bonding is configured as a device; an existing bonding interface keeps its protocol.
+  const handlerNames = Object.keys(env.handlers)
+    .filter((p) => p !== 'bonding' || p === initialProto)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const pd = ip6Prefixes(status);
+  const errs = ifaceErrors(status);
+
   return (
     <Modal
-      title={isNew ? 'Add interface' : `Interface ${s?.['.name'] ?? ''}`}
+      title={isNew ? 'Add interface' : `Interface ${id}`}
       wide
       onClose={props.onClose}
       footer={<SaveFooter onClose={props.onClose} invalid={invalid} save={save} />}
@@ -104,10 +221,10 @@ export function InterfaceEditor(props: {
         value={tab}
         onChange={setTab}
         tabs={[
-          ['general', 'General'],
-          ['advanced', 'Advanced'],
-          ['firewall', 'Firewall'],
-          ...(proto === 'static' ? [['dhcp', 'DHCP server'] as ['dhcp', string]] : []),
+          tabLabel('general', 'General', bad.general),
+          tabLabel('advanced', 'Advanced', bad.advanced),
+          ...(hasFirewall ? [tabLabel('firewall', 'Firewall', false)] : []),
+          ...(daemons.dnsmasq || daemons.odhcpd ? [tabLabel('dhcp', 'DHCP server', bad.dhcp)] : []),
         ]}
       />
       {tab === 'general' && (
@@ -117,131 +234,101 @@ export function InterfaceEditor(props: {
               label="Name"
               value={name}
               onInput={setName}
-              error={name !== '' && errors.name}
+              error={name !== '' && generalErrors.name}
               placeholder="e.g. iot"
             />
           )}
-          <Select label="Protocol" value={proto} onChange={(v) => d.set('proto', v)} options={PROTOS} />
-          <Select
-            label="Device"
-            value={d.str('device')}
-            onChange={(v) => d.set('device', v)}
-            options={[['', '— none (e.g. Wi-Fi only) —'], ...props.deviceNames.map((n): [string, string] => [n, n])]}
-            hint="Wireless networks attach themselves to the interface from the Wi-Fi settings."
+          <Text
+            label="Description"
+            value={d.str('description')}
+            onInput={(v) => d.set('description', v)}
+            placeholder="optional"
           />
-          <Check label="Bring up on boot" checked={d.flag('auto', true)} onChange={(v) => d.setFlag('auto', v, true)} />
-          <Check label="Disabled" checked={d.flag('disabled')} onChange={(v) => d.setFlag('disabled', v)} />
-          {proto === 'static' && (
-            <>
-              <ListInput
-                label="IPv4 addresses"
-                values={addrs}
-                onChange={setAddrs}
-                placeholder="192.168.1.1/24"
-                validate={(v) => !!parseCidr4(v)}
-                error={errors.addrs}
-              />
-              <Text
-                label="IPv4 gateway"
-                value={d.str('gateway')}
-                onInput={(v) => d.set('gateway', v)}
-                error={errors.gateway}
-                placeholder="optional"
-              />
-              <ListInput
-                label="IPv6 addresses"
-                values={d.arr('ip6addr')}
-                onChange={(v) => d.set('ip6addr', v)}
-                placeholder="fd00::1/64"
-                validate={(v) => isIp6(v.split('/')[0] ?? '')}
-              />
-            </>
-          )}
-          {proto === 'dhcp' && (
-            <Text
-              label="Hostname to send"
-              value={d.str('hostname')}
-              onInput={(v) => d.set('hostname', v)}
-              placeholder="device hostname"
+          {status && (
+            <Facts
+              items={[
+                ['Device', <code>{status.l3_device ?? status.device ?? 'not present'}</code>],
+                ['Status', status.up ? 'up' : 'down'],
+                ['Addresses', <code>{[...dev.ipv4(status), ...dev.ipv6(status)].join('  ·  ') || 'none'}</code>],
+                pd.length > 0 && ['IPv6-PD', <code>{pd.join(', ')}</code>],
+                errs.length > 0 && ['Error', errs.join('; ')],
+              ]}
             />
           )}
-          {proto === 'dhcpv6' && (
+          <Select
+            label="Protocol"
+            value={proto}
+            onChange={(v) => d.set('proto', v)}
+            options={handlerNames.map((p): [string, string] => [p, protoLabel(p)])}
+            hint={
+              proto !== initialProto && !isNew
+                ? `Saving switches from ${protoLabel(initialProto)}; its protocol options are removed.`
+                : undefined
+            }
+          />
+          {!handler && (
+            <div class="warnbox">
+              The router has no handler for protocol "{proto}". Install its package under{' '}
+              <a href="#/system/software">System → Software</a>.
+            </div>
+          )}
+          {!virtual && (
             <>
-              <Select
-                label="Request address"
-                value={d.str('reqaddress') || 'try'}
-                onChange={(v) => d.set('reqaddress', v === 'try' ? '' : v)}
-                options={[
-                  ['try', 'try'],
-                  ['force', 'force'],
-                  ['none', 'disabled'],
-                ]}
-              />
-              <Select
-                label="Request prefix"
-                value={d.str('reqprefix') || 'auto'}
-                onChange={(v) => d.set('reqprefix', v === 'auto' ? '' : v)}
-                options={[
-                  ['auto', 'automatic'],
-                  ['no', 'disabled'],
-                  ...['48', '52', '56', '60', '64'].map((p): [string, string] => [p, `/${p}`]),
-                ]}
+              <datalist id="iface-devices">
+                {[...devices, ...aliases].map((n) => (
+                  <option key={n} value={n} />
+                ))}
+              </datalist>
+              <Text
+                label="Device"
+                value={d.str('device')}
+                onInput={(v) => d.set('device', v)}
+                list="iface-devices"
+                placeholder="none (e.g. Wi-Fi only)"
+                error={generalErrors.device}
+                hint="A device name, a custom name, or @interface to stack on another interface. Wi-Fi networks attach themselves from the Wi-Fi settings."
               />
             </>
           )}
-          {proto === 'pppoe' && (
-            <>
-              <Text label="Username" value={d.str('username')} onInput={(v) => d.set('username', v)} />
-              <Text label="Password" password value={d.str('password')} onInput={(v) => d.set('password', v)} />
-              <Text
-                label="Service name"
-                value={d.str('service')}
-                onInput={(v) => d.set('service', v)}
-                placeholder="auto"
-              />
-            </>
+          <Check
+            label="Disable this interface"
+            checked={d.flag('disabled')}
+            onChange={(v) => d.setFlag('disabled', v)}
+          />
+          <Check label="Bring up on boot" checked={d.flag('auto', true)} onChange={(v) => d.setFlag('auto', v, true)} />
+          {proto === 'static' && (
+            <StaticAddress d={d} addrs={addrs} setAddrs={setAddrs} errors={staticErr} wanGateway={wanGateway} />
+          )}
+          {defLoading ? (
+            <Loading />
+          ) : (
+            def?.General && <def.General d={d} iface={id} network={env.network} virtual={isVirtual} />
+          )}
+          {provider && <AddinMissing title={provider.title} id={provider.id} proto={proto} />}
+          {!def && !defLoading && !provider && proto !== 'static' && proto !== 'none' && (
+            <div class="note">
+              There is no form for protocol "{proto}". Edit its options in the <a href="#/system/uci">UCI editor</a>{' '}
+              (config network, section {id || 'of this interface'}).
+            </div>
           )}
         </>
       )}
       {tab === 'advanced' && (
         <>
-          <Text
-            label="MTU"
-            value={d.str('mtu')}
-            onInput={(v) => d.set('mtu', v)}
-            placeholder="1500"
-            error={errors.mtu}
-          />
-          <Text label="Route metric" value={d.str('metric')} onInput={(v) => d.set('metric', v)} placeholder="0" />
-          {proto !== 'static' && proto !== 'none' && (
-            <Check
-              label="Use DNS servers advertised by peer"
-              checked={d.flag('peerdns', true)}
-              onChange={(v) => d.setFlag('peerdns', v, true)}
-            />
+          {defLoading ? (
+            <Loading />
+          ) : (
+            def?.Advanced && <def.Advanced d={d} iface={id} network={env.network} virtual={isVirtual} />
           )}
-          <ListInput
-            label="Custom DNS servers"
-            values={d.arr('dns')}
-            onChange={(v) => d.set('dns', v)}
-            placeholder="1.1.1.1"
-            validate={(v) => isIp4(v) || isIp6(v)}
-            error={errors.dns}
-          />
-          {proto !== 'dhcpv6' && (
-            <Text
-              label="IPv6 assignment length"
-              value={d.str('ip6assign')}
-              onInput={(v) => d.set('ip6assign', v)}
-              placeholder="disabled"
-              hint="Delegates a prefix of this size from the upstream IPv6 prefix, e.g. 60 or 64."
-            />
-          )}
-          <Check
-            label="Force link"
-            checked={d.flag('force_link', proto === 'static')}
-            onChange={(v) => d.setFlag('force_link', v, proto === 'static')}
-            hint="Keep addresses and routes even when the link is down."
+          <AdvancedOptions
+            d={d}
+            proto={proto}
+            peerdns={peerdns}
+            dnsNeedsPeerdnsOff={peerdns && dnsNeedsPeerdnsOff(proto)}
+            mptcp={env.features.mptcp}
+            rtTables={env.rtTables}
+            prefixClasses={prefixClasses(env.dump)}
+            errors={advErrors}
           />
         </>
       )}
@@ -253,7 +340,7 @@ export function InterfaceEditor(props: {
             onChange={setZone}
             options={[
               ['', '— unassigned —'],
-              ...zones(props.firewall).map((z): [string, string] => [opt(z, 'name') ?? '', opt(z, 'name') ?? '']),
+              ...zones(env.firewall).map((z): [string, string] => [opt(z, 'name') ?? '', opt(z, 'name') ?? '']),
             ]}
             hint="Zones decide which traffic may enter and leave this interface. Manage them under Firewall → Zones."
           />
@@ -262,47 +349,48 @@ export function InterfaceEditor(props: {
           )}
         </>
       )}
-      {tab === 'dhcp' && (
-        <>
-          <Check label="Run DHCP server on this interface" checked={dhcpOn} onChange={setDhcpOn} />
-          {dhcpOn && (
-            <>
-              <Text
-                label="Start offset"
-                value={dh.str('start')}
-                onInput={(v) => dh.set('start', v)}
-                error={errors.start}
-                hint="Offset from the network address."
-              />
-              <Text
-                label="Pool size"
-                value={dh.str('limit')}
-                onInput={(v) => dh.set('limit', v)}
-                error={errors.limit}
-              />
-              <Text
-                label="Lease time"
-                value={dh.str('leasetime')}
-                onInput={(v) => dh.set('leasetime', v)}
-                hint="e.g. 12h, 30m, 7d or infinite"
-              />
-              {net && (
-                <div class={poolEnd > net.broadcast - 1 ? 'warnbox' : 'note'}>
-                  Clients get addresses {intToIp4(poolStart)} – {intToIp4(Math.min(poolEnd, net.broadcast - 1))}
-                  {poolEnd > net.broadcast - 1 && ' (the pool exceeds the subnet and is truncated)'}
-                </div>
-              )}
-            </>
-          )}
-        </>
-      )}
-      <ErrorBox
-        error={
-          invalid && tab !== 'general' && (errors.addrs || errors.name)
-            ? 'Fix the errors on the General tab.'
-            : undefined
-        }
-      />
+      {tab === 'dhcp' &&
+        (dhcpActive ? (
+          <>
+            <DhcpServer dh={dh} ctx={dhcpCtx} errors={dhcpErr} />
+            <div class="row">
+              <span class="grow" />
+              <Button small kind="danger" onClick={() => setDhcpMode(dhcpMode === 'new' ? 'none' : 'remove')}>
+                Remove DHCP server
+              </Button>
+            </div>
+          </>
+        ) : dhcpMode === 'remove' ? (
+          <div class="warnbox row">
+            <span class="grow">The DHCP server configuration of this interface is removed on save.</span>
+            <Button small onClick={() => setDhcpMode('existing')}>
+              Undo
+            </Button>
+          </div>
+        ) : (
+          <div class="row">
+            <span class="grow muted">No DHCP server configured for this interface.</span>
+            <Button small kind="primary" onClick={setupDhcp}>
+              Set up DHCP server
+            </Button>
+          </div>
+        ))}
+      <ErrorBox error={problems.length ? problems.join(' ') : undefined} />
+      <ErrorBox error={conf.error} />
+      <ErrorBox error={loading.error} />
     </Modal>
+  );
+}
+
+// The router has the protocol, but its form comes with an add-in that is not installed or failed to load.
+function AddinMissing(props: { id: string; title: string; proto: string }) {
+  const status = installedAddins().addins.find((a) => a.id === props.id);
+  return (
+    <div class="note">
+      The form for protocol "{props.proto}" is provided by the {props.title} add-in, which{' '}
+      {status?.state === 'failed' ? `is installed but was not loaded: ${status.error}` : 'is not installed'}. Manage it
+      under <a href="#/system/addins">System → Add-ins</a>, or edit the options in the{' '}
+      <a href="#/system/uci">UCI editor</a>.
+    </div>
   );
 }

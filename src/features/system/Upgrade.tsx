@@ -1,25 +1,18 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import * as dev from '../../lib/device';
+import { features } from '../../lib/features';
 import { useData } from '../../lib/hooks';
 import { call, errorText, readFile, RpcError, UBUS_NOT_FOUND } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
 import { AsyncButton, Card, ErrorBox, Field, KV, Loading, Page, Pre, Select, Text } from '../../ui/kit';
 import * as asu from './asu';
-import { checkImage, FIRMWARE, FlashModal, type ImageCheck, upload } from './firmware';
+import { optionalConfig, upload } from './io';
+import { checkImage, FIRMWARE, FlashModal, flashEnv, type ImageCheck } from './firmware';
 
 type Build =
   | { state: 'building'; progress: string }
   | { state: 'failed'; error: string; log?: string }
   | { state: 'built'; result: asu.BuildResult; image: asu.Image };
-
-async function optionalConfig(name: string): Promise<uci.Section[]> {
-  try {
-    return await uci.load(name);
-  } catch (e) {
-    if (e instanceof RpcError && e.code === UBUS_NOT_FOUND) return [];
-    throw e;
-  }
-}
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -32,10 +25,11 @@ async function exists(path: string): Promise<boolean> {
 }
 
 async function loadDevice() {
-  const [board, world, cfg] = await Promise.all([
+  const [board, world, cfg, feats] = await Promise.all([
     dev.board(),
     readFile('/etc/apk/world'),
     optionalConfig('attendedsysupgrade'),
+    features(),
   ]);
   // OpenWrt 25+ ships apk and its world file; earlier releases ship opkg.
   const packages = world
@@ -53,7 +47,8 @@ async function loadDevice() {
     'rootfs_size',
   );
   const efi = asu.isEfiTarget(board.release.target) && (await exists('/sys/firmware/efi'));
-  return { board, packages, server, rootfsSize, efi };
+  const env = feats.sysupgrade ? await flashEnv() : undefined;
+  return { board, packages, server, rootfsSize, efi, env };
 }
 
 export function Upgrade() {
@@ -129,7 +124,7 @@ export function Upgrade() {
     if (uploaded.sha256sum !== image.sha256) {
       throw new Error('The image on the router does not match the checksum reported by the build server');
     }
-    setCheck(await checkImage());
+    setCheck(await checkImage(uploaded));
   };
 
   return (
@@ -223,14 +218,18 @@ export function Upgrade() {
                   ['SHA-256', <code key="sha">{build.image.sha256}</code>],
                 ]}
               />
-              <AsyncButton kind="primary" onClick={() => install(build.result, build.image)}>
-                Download &amp; verify
-              </AsyncButton>
+              {d.env ? (
+                <AsyncButton kind="primary" onClick={() => install(build.result, build.image)}>
+                  Download &amp; verify
+                </AsyncButton>
+              ) : (
+                <p class="muted">This device has no sysupgrade support; flash the image manually.</p>
+              )}
             </div>
           )}
         </Card>
       </div>
-      {check && <FlashModal check={check} onClose={() => setCheck(undefined)} />}
+      {check && d.env && <FlashModal check={check} env={d.env} onClose={() => setCheck(undefined)} />}
     </Page>
   );
 }

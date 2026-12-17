@@ -1,7 +1,8 @@
 import { inSubnet, intToIp4, ip4ToInt, normMac, parseCidr4, subnet } from '../../lib/net';
 import { ifaceCidr, sortedInterfaces, zoneOfIp } from '../../lib/order';
-import { list, opt, options, type Section } from '../../lib/uci';
+import { list, opt, options, type Options, type Section, type UciValue } from '../../lib/uci';
 import { zones } from '../../lib/zones';
+import { lookupProto, normFamily, protoValues } from './fields';
 
 export const POLICIES: [string, string][] = [
   ['ACCEPT', 'accept'],
@@ -17,10 +18,11 @@ export const PROTOCOLS: [string, string][] = [
   ['all', 'Any'],
 ];
 
-export function protoLabel(s: Section) {
-  const p = list(s, 'proto');
-  if (!p.length || p.includes('all') || p.includes('any')) return 'any traffic';
-  return p.map((x) => x.toUpperCase()).join(', ');
+// Unset means TCP and UDP for rules and forwards, but any protocol for NAT rules.
+export function protoLabel(s: Section, dflt = ['tcp', 'udp']) {
+  const p = protoValues(list(s, 'proto'), dflt);
+  if (p.includes('all')) return 'any traffic';
+  return p.map((x) => lookupProto(x)?.label ?? x.toUpperCase()).join(', ');
 }
 
 const VERBS: Record<string, string> = {
@@ -29,16 +31,61 @@ const VERBS: Record<string, string> = {
   DROP: 'Drop',
   NOTRACK: "Don't track",
   MARK: 'Mark',
+  HELPER: 'Assign helper to',
+  DSCP: 'Classify',
+  '': 'Count',
 };
+
+// What a non-filtering target applies, e.g. "with mark 0x10"; empty for ACCEPT/REJECT/DROP/NOTRACK.
+function targetDetail(s: Section, target: string) {
+  if (target === 'HELPER') return opt(s, 'set_helper') ? ` (helper ${opt(s, 'set_helper') ?? ''})` : '';
+  if (target === 'DSCP') return opt(s, 'set_dscp') ? ` (DSCP ${opt(s, 'set_dscp') ?? ''})` : '';
+  if (target === 'MARK') {
+    const xor = opt(s, 'set_xmark');
+    const set = opt(s, 'set_mark');
+    return set ? ` (set mark ${set})` : xor ? ` (XOR mark ${xor})` : '';
+  }
+  return '';
+}
+
+// Further match conditions and time limits, e.g. "only Mon Tue 08:00:00-17:00:00".
+export function describeExtras(s: Section): string {
+  const out: string[] = [];
+  const dir = opt(s, 'direction');
+  const device = opt(s, 'device');
+  if (device) out.push(`${dir === 'out' || dir === 'egress' ? 'out via' : dir ? 'in via' : 'device'} ${device}`);
+  for (const [k, label] of [
+    ['ipset', 'ipset'],
+    ['helper', 'helper'],
+    ['mark', 'mark'],
+    ['dscp', 'DSCP'],
+  ] as const)
+    if (opt(s, k)) out.push(`${label} ${opt(s, k) ?? ''}`);
+  const limit = opt(s, 'limit');
+  if (limit) out.push(`limit ${limit}${opt(s, 'limit_burst') ? ` burst ${opt(s, 'limit_burst') ?? ''}` : ''}`);
+  const days = [opt(s, 'weekdays'), opt(s, 'monthdays') && `day ${opt(s, 'monthdays') ?? ''}`].filter(Boolean);
+  const time = [opt(s, 'start_time'), opt(s, 'stop_time')].some(Boolean)
+    ? `${opt(s, 'start_time') ?? '00:00:00'}-${opt(s, 'stop_time') ?? '23:59:59'}`
+    : '';
+  const dates = [opt(s, 'start_date'), opt(s, 'stop_date')].some(Boolean)
+    ? `${opt(s, 'start_date') ?? '…'} to ${opt(s, 'stop_date') ?? '…'}`
+    : '';
+  const when = [...days, time, dates].filter(Boolean);
+  if (when.length) out.push(`only ${when.join(' ')}${opt(s, 'utc_time') === '1' ? ' UTC' : ''}`);
+  return out.join(', ');
+}
 
 const zoneText = (z: string | undefined, fallback: string) => (z === '*' ? 'any zone' : z ? `zone ${z}` : fallback);
 
 // With `withZones` false the zones are left out, for lists already grouped by direction.
 export function describeRule(s: Section, withZones = true): string {
-  const target = opt(s, 'target') ?? 'DROP';
+  // fw4 emits no verdict for a rule without target: matching packets are only counted.
+  const target = opt(s, 'target')?.toUpperCase() ?? '';
   const verb = VERBS[target] ?? target;
   const family = opt(s, 'family');
-  const parts = [`${verb} ${protoLabel(s)}${family && family !== 'any' ? ` (${family})` : ''}`];
+  const parts = [
+    `${verb} ${protoLabel(s)}${family && family !== 'any' ? ` (${family})` : ''}${targetDetail(s, target)}`,
+  ];
   const icmp = list(s, 'icmp_type');
   if (icmp.length)
     parts.push(`of type ${icmp.length > 3 ? `${icmp.slice(0, 3).join(', ')} +${icmp.length - 3}` : icmp.join(', ')}`);
@@ -64,7 +111,8 @@ export function describeRule(s: Section, withZones = true): string {
     if (src.length) parts.push(`from ${src.join(' ')}`);
     if (dest.length) parts.push(`to ${dest.join(' ')}`);
   }
-  return parts.join(' ');
+  const extras = describeExtras(s);
+  return extras ? `${parts.join(' ')}; ${extras}` : parts.join(' ');
 }
 
 export function describeForward(s: Section): string {
@@ -97,6 +145,13 @@ const MODELLED = new Set([
   'log',
   'log_limit',
   'counter',
+  // Without their own conditions these change nothing about which packets match.
+  'utc_time',
+  'limit_burst',
+  'set_helper',
+  'set_mark',
+  'set_xmark',
+  'set_dscp',
 ]);
 
 const terminal = (s: Section) => TERMINAL.includes((opt(s, 'target') ?? '').toUpperCase());
@@ -116,11 +171,11 @@ function placement(s: Section) {
 const zoneCovers = (a: string, b: string) => a === b || (a === '*' && b !== '');
 
 function family(s: Section): 0 | 4 | 6 {
-  const f = opt(s, 'family');
+  const f = normFamily(opt(s, 'family'));
   if (f === 'ipv4') return 4;
   if (f === 'ipv6') return 6;
   // fw4 infers the family from the addresses.
-  const addrs = [...list(s, 'src_ip'), ...list(s, 'dest_ip')].map((a) => a.replace(/^!/, ''));
+  const addrs = [...list(s, 'src_ip'), ...list(s, 'dest_ip')].map((a) => a.replace(/^!/, '').split('-')[0] ?? '');
   if (addrs.some((a) => parseCidr4(a))) return 4;
   if (addrs.some((a) => a.includes(':'))) return 6;
   return 0;
@@ -128,9 +183,7 @@ function family(s: Section): 0 | 4 | 6 {
 
 // fw4's default protocol is TCP plus UDP; 'all' stands for any protocol.
 function protocols(s: Section): string[] {
-  const p = list(s, 'proto').map((x) => x.toLowerCase());
-  if (!p.length || p.includes('tcpudp')) return [...p.filter((x) => x !== 'tcpudp'), 'tcp', 'udp'];
-  return p.includes('all') || p.includes('any') ? ['all'] : p;
+  return protoValues(list(s, 'proto')).map((p) => (p === 'all' ? p : (lookupProto(p)?.num.toString() ?? p)));
 }
 
 function addressContains(outer: string, inner: string) {
@@ -142,6 +195,10 @@ function addressContains(outer: string, inner: string) {
   const inn = subnet(i.ip, i.prefix);
   return on !== undefined && inn !== undefined && on.network <= inn.network && inn.broadcast <= on.broadcast;
 }
+
+// Like addressContains: negated MACs never count as covering.
+const macContains = (outer: string, inner: string) =>
+  !outer.startsWith('!') && !inner.startsWith('!') && normMac(outer) === normMac(inner);
 
 function portRanges(s: Section, key: string): [number, number][] | undefined {
   const out: [number, number][] = [];
@@ -177,7 +234,7 @@ function matchCovers(a: Section, b: Section) {
     valuesCover(list(a, 'icmp_type'), list(b, 'icmp_type'), (x, y) => x === y) &&
     valuesCover(list(a, 'src_ip'), list(b, 'src_ip'), addressContains) &&
     valuesCover(list(a, 'dest_ip'), list(b, 'dest_ip'), addressContains) &&
-    valuesCover(list(a, 'src_mac'), list(b, 'src_mac'), (x, y) => normMac(x) === normMac(y)) &&
+    valuesCover(list(a, 'src_mac'), list(b, 'src_mac'), macContains) &&
     portsCover(a, b, 'src_port') &&
     portsCover(a, b, 'dest_port')
   );
@@ -314,19 +371,24 @@ export function serviceLabels(rules: Section[]): string[] {
 
 const BLOCKS = ['REJECT', 'DROP'];
 
+// fw4 uses the defaults section's policy for zones without their own, and DROP without either.
+export function zonePolicy(firewall: Section[], zone: Section | undefined, key: 'input' | 'output' | 'forward') {
+  const defaults = firewall.find((s) => s['.type'] === 'defaults');
+  return (opt(zone, key) ?? opt(defaults, key) ?? 'DROP').toUpperCase();
+}
+
 // '*' rules are left out so each cell stays specific; anyZoneRules lists them separately.
 export function reach(firewall: Section[], network: Section[], src: string, dest: string): Reach {
   const zone = zones(firewall).find((z) => opt(z, 'name') === src);
   const rules = firewall.filter(
     (s) => s['.type'] === 'rule' && enabled(s) && opt(s, 'src') === src && (opt(s, 'dest') ?? '') === dest,
   );
-  const allows = rules.filter((r) => (opt(r, 'target') ?? 'DROP') === 'ACCEPT');
-  const blocks = rules
-    .filter((r) => BLOCKS.includes(opt(r, 'target') ?? 'DROP'))
-    .map((r) => opt(r, 'name') ?? r['.name']);
-  if (dest === src) return { kind: 'self', forward: opt(zone, 'forward') ?? 'DROP' };
+  const target = (r: Section) => opt(r, 'target')?.toUpperCase() ?? '';
+  const allows = rules.filter((r) => target(r) === 'ACCEPT');
+  const blocks = rules.filter((r) => BLOCKS.includes(target(r))).map((r) => opt(r, 'name') ?? r['.name']);
+  if (dest === src) return { kind: 'self', forward: zonePolicy(firewall, zone, 'forward') };
   if (dest === '') {
-    if ((opt(zone, 'input') ?? 'DROP') === 'ACCEPT') return { kind: 'yes', except: blocks };
+    if (zonePolicy(firewall, zone, 'input') === 'ACCEPT') return { kind: 'yes', except: blocks };
     return allows.length ? { kind: 'some', allows: serviceLabels(allows) } : { kind: 'no' };
   }
   if (hasForwarding(firewall, src, dest)) return { kind: 'yes', except: blocks };
@@ -352,20 +414,88 @@ export function anyZoneRules(firewall: Section[]) {
   );
 }
 
-// rpcd's `order` numbers from 0, so only the changed prefix of the section order is returned.
-export function reorderedPrefix(all: Section[], siblings: Section[], item: Section, target: Section): string[] {
-  const from = siblings.indexOf(item);
-  const to = siblings.indexOf(target);
-  if (from < 0 || to < 0 || from === to) return [];
-  const moved = siblings.filter((s) => s !== item);
-  moved.splice(to, 0, item);
-  const order = all.map((s) => s['.name']);
-  const slots = all.flatMap((s, i) => (siblings.includes(s) ? [i] : []));
-  let last = -1;
-  slots.forEach((slot, k) => {
-    const name = moved[k]?.['.name'] ?? '';
-    if (order[slot] !== name) last = slot;
-    order[slot] = name;
-  });
-  return order.slice(0, last + 1);
+const ZONE_REF_TYPES = ['rule', 'redirect', 'forwarding', 'nat'];
+
+// Sections LuCI deletes together with a zone: rules, forwards, forwardings and NAT rules using it as src or dest.
+export function zoneRefs(firewall: Section[], name: string): Section[] {
+  return firewall.filter(
+    (s) => ZONE_REF_TYPES.includes(s['.type']) && (opt(s, 'src') === name || opt(s, 'dest') === name),
+  );
+}
+
+// The option changes that rename a zone everywhere it is referenced (LuCI's renameZone, plus reflection zones).
+export function zoneRenameChanges(firewall: Section[], from: string, to: string): [string, Record<string, UciValue>][] {
+  const out: [string, Record<string, UciValue>][] = [];
+  for (const s of firewall) {
+    const values: Record<string, UciValue> = {};
+    if (s['.type'] === 'zone' && opt(s, 'name') === from) values.name = to;
+    if (ZONE_REF_TYPES.includes(s['.type'])) {
+      if (opt(s, 'src') === from) values.src = to;
+      if (opt(s, 'dest') === from) values.dest = to;
+    }
+    const refl = list(s, 'reflection_zone');
+    if (s['.type'] === 'redirect' && refl.includes(from))
+      values.reflection_zone = refl.map((z) => (z === from ? to : z));
+    if (Object.keys(values).length) out.push([s['.name'], values]);
+  }
+  return out;
+}
+
+// Old configs used redirect sections with target SNAT; fw4 and LuCI expect nat sections instead.
+export const legacySnat = (firewall: Section[]) =>
+  firewall.filter((s) => s['.type'] === 'redirect' && (opt(s, 'target') ?? '').toLowerCase() === 'snat');
+
+// tools/firewall.js handleMigration's option mapping from a SNAT redirect to a nat section.
+export function snatToNat(s: Section): Options {
+  const rename: Record<string, string | null> = {
+    dest: 'src',
+    reflection: null,
+    reflection_src: null,
+    src_dip: 'snat_ip',
+    src_dport: 'snat_port',
+    src: null,
+  };
+  const out: Options = {};
+  for (const [k, v] of Object.entries(options(s))) {
+    const to = k in rename ? rename[k] : k;
+    if (to) out[to] = v;
+  }
+  return out;
+}
+
+// A zone's log option is a bitfield: 1 logs in the filter table, 2 in the mangle table.
+export const LOG_TABLES: [string, number][] = [
+  ['filter', 1],
+  ['mangle', 2],
+];
+
+export function logTables(v: string | undefined): string[] {
+  const n = Number(v ?? 0) || 0;
+  return LOG_TABLES.filter(([, bit]) => n & bit).map(([t]) => t);
+}
+
+export function logValue(tables: string[]): string {
+  const n = LOG_TABLES.filter(([t]) => tables.includes(t)).reduce((a, [, bit]) => a | bit, 0);
+  return n ? String(n) : '';
+}
+
+export type OffloadType = '0' | '1' | '2';
+
+export function offloadType(defaults: Options): OffloadType {
+  const v = (k: string) => (typeof defaults[k] === 'string' ? defaults[k] : '');
+  return v('flow_offloading') === '1' ? (v('flow_offloading_hw') === '1' ? '2' : '1') : '0';
+}
+
+export function withOffload(defaults: Options, type: OffloadType): Options {
+  return { ...defaults, flow_offloading: type === '0' ? '' : '1', flow_offloading_hw: type === '2' ? '1' : '' };
+}
+
+// SYN-flood protection lives in synflood_protect; fw3 configs may still carry the old syn_flood name.
+export function synflood(defaults: Options): boolean {
+  const v = defaults.synflood_protect ?? defaults.syn_flood;
+  return typeof v === 'string' && ['1', 'on', 'true', 'yes', 'enabled'].includes(v);
+}
+
+export function withSynflood(defaults: Options, on: boolean): Options {
+  return { ...defaults, syn_flood: '', synflood_protect: on ? '1' : '' };
 }

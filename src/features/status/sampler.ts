@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { devices, proc, type SystemInfo, systemInfo } from '../../lib/device';
 import { errorText } from '../../lib/rpc';
-
-export const INTERVAL = 3000;
-export const POINTS = 100;
+import { INTERVAL, push } from './series';
 
 export interface Snapshot {
   cpu: number[];
@@ -29,11 +27,6 @@ let users = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
 
-const push = (arr: number[], v: number) => {
-  arr.push(v);
-  if (arr.length > POINTS) arr.shift();
-};
-
 async function sample() {
   const [info, devs, stat, ct] = await Promise.all([
     systemInfo(),
@@ -52,7 +45,7 @@ async function sample() {
     push(snap.cpu, total > 0 ? ((total - idle) / total) * 100 : 0);
   }
   prevCpu = cpu;
-  info.load.forEach((l, i) => push(snap.load[i as 0 | 1 | 2], l / 65536));
+  snap.load.forEach((series, i) => push(series, (info.load[i] ?? 0) / 65536));
   const m = info.memory;
   const cached = (m.cached ?? 0) + m.buffered;
   snap.mem.total = m.total;

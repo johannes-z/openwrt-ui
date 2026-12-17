@@ -14,8 +14,39 @@ export function isIp4(v: string) {
   return ip4ToInt(v) !== undefined;
 }
 
+// The 16 bytes of an IPv6 address, also in the embedded IPv4 form (::ffff:192.0.2.1); undefined when invalid.
+export function ip6Bytes(addr: string): number[] | undefined {
+  let s = addr.toLowerCase();
+  let tail: number[] = [];
+  const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (v4?.[1]) {
+    const n = ip4ToInt(v4[1]);
+    if (n === undefined) return undefined;
+    tail = [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+    s = s.slice(0, -v4[1].length);
+    if (s.endsWith(':') && !s.endsWith('::')) s = s.slice(0, -1);
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return undefined;
+  const words = (h: string | undefined) => (h ? h.split(':') : []);
+  const head = words(halves[0]);
+  const rest = words(halves[1]);
+  const want = 8 - tail.length / 2;
+  const fill = want - head.length - rest.length;
+  if (halves.length === 1 ? fill !== 0 : fill < 1) return undefined;
+  const all = [...head, ...Array<string>(halves.length === 2 ? fill : 0).fill('0'), ...rest];
+  if (!all.every((w) => /^[0-9a-f]{1,4}$/.test(w))) return undefined;
+  return [
+    ...all.flatMap((w) => {
+      const n = parseInt(w, 16);
+      return [n >> 8, n & 0xff];
+    }),
+    ...tail,
+  ];
+}
+
 export function isIp6(v: string) {
-  return /^[0-9a-f:.]+$/i.test(v) && v.includes(':') && v.split('::').length <= 2;
+  return ip6Bytes(v) !== undefined;
 }
 
 export function maskToPrefix(mask: string): number | undefined {

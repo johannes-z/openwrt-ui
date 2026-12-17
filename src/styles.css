@@ -1183,9 +1183,6 @@ a.reach-cell:hover {
 .reach td.reach-some {
   background: var(--warn-bg);
 }
-.reach td.reach-self {
-  background: var(--hover);
-}
 b.reach-yes {
   color: var(--ok);
 }
@@ -1274,4 +1271,268 @@ tr.drop-after td {
   .wizard-side {
     position: static;
   }
+}
+
+/* swconfig switch */
+.port-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.port-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 96px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+.port-tile.up {
+  border-left-color: var(--ok);
+}
+.port-tile span {
+  color: var(--muted);
+}
+.swvlan .desc {
+  width: 120px;
+  padding: 3px 6px;
+}
+.swvlan select.tag {
+  min-width: 92px;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+.swvlan select.t-u {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.swvlan select.t-t {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.swvlan th {
+  max-width: 96px;
+}
+
+/* status: port status widget */
+.ports {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+.port {
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  text-align: center;
+  min-width: 0;
+  padding: 8px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  opacity: 0.6;
+  cursor: help;
+}
+.port.up {
+  opacity: 1;
+  border-color: var(--ok);
+}
+.port > * {
+  max-width: 100%;
+}
+.port-zones {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+}
+.port-zones i {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+}
+.wifi-net {
+  margin-left: 16px;
+  display: grid;
+  gap: 2px;
+}
+.log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: end;
+}
+.log-filter {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.log-filter > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.log-filter input[type='number'] {
+  width: 110px;
+}
+.series-stats {
+  margin-top: 6px;
+  border-collapse: collapse;
+  width: auto;
+}
+.series-stats th,
+.series-stats td {
+  padding: 1px 12px 1px 0;
+  text-align: left;
+  font-weight: normal;
+  white-space: nowrap;
+  border-bottom: none;
+  background: none;
+}
+.series-stats tbody th {
+  color: var(--fg);
+  font-size: inherit;
+}
+.series-stats thead th {
+  color: var(--muted);
+}
+.series-stats tbody th i {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+/* Firewall status: chain jump links and per-chain sections */
+button.link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+.nft-chain + .nft-chain {
+  margin-top: 18px;
+}
+.nft-chain h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  scroll-margin-top: 70px;
+}
+
+.wrap-anywhere {
+  overflow-wrap: anywhere;
+}
+/* Keeps tabbed editor dialogs from jumping in size when switching tabs. */
+.modal .tab-body {
+  min-height: 360px;
+}
+
+/* Wireless */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.check-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.form-section {
+  margin: 16px 0 4px;
+  font-size: 0.95rem;
+}
+.wifi-radio-status {
+  margin-bottom: 8px;
+  min-height: 1.4em;
+}
+.qr {
+  display: block;
+  width: min(100%, 320px);
+  height: auto;
+  margin: 8px auto;
+}
+.qr-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.channel-graph {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  margin-bottom: 12px;
+}
+.channel-graph .cg-bg {
+  fill: var(--hover);
+}
+.channel-graph .cg-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.channel-graph .cg-gap {
+  stroke: var(--muted);
+  stroke-width: 2;
+}
+.channel-graph .cg-label {
+  fill: var(--muted);
+  font-size: 13px;
+}
+.channel-graph .cg-ssid {
+  font-size: 13px;
+  font-weight: 600;
+}
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* Interface protocol forms */
+.proto-group h3,
+.proto-subhead {
+  margin: 18px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.proto-sublist {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+.proto-sublist > .muted {
+  padding: 10px 12px;
+}
+.proto-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.proto-textarea {
+  min-height: 0;
+}
+.proto-cert {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.proto-details {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+.proto-details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
 }

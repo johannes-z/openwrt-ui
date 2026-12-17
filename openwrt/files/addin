@@ -1,0 +1,95 @@
+#!/bin/sh
+# Installs and removes OpenWrt UI add-ins. The web interface runs `addin install|remove <id>` through rpcd;
+# `addin install-dir <dir>` installs an unpacked release archive (its install.sh calls it).
+set -e
+repo=johannes-z/openwrt-ui
+
+fail() {
+	printf 'error: %s\n' "$1" >&2
+	exit 1
+}
+
+check_id() {
+	case "$1" in
+	'' | *[!a-z0-9-]*) fail "invalid add-in id \"$1\"" ;;
+	esac
+}
+
+core_version() {
+	cat /www/ui/version 2>/dev/null || fail 'OpenWrt UI is not installed (/www/ui/version is missing)'
+}
+
+# rpcd runs this script, and reloading it at once would drop the reply; the reload follows once this script has ended.
+reload_rpcd() {
+	(sleep 1 && /etc/init.d/rpcd reload) >/dev/null 2>&1 </dev/null &
+}
+
+# $1: an unpacked archive with www/ui/addins/<id>/ and usr/share/rpcd/acl.d/openwrt-ui-addin-<id>.json.
+install_dir() {
+	src=$1
+	set -- "$src"/www/ui/addins/*
+	[ $# -eq 1 ] && [ -d "$1" ] || fail "$src does not contain exactly one add-in"
+	id=${1##*/}
+	check_id "$id"
+	[ -f "$src/usr/share/rpcd/acl.d/openwrt-ui-addin-$id.json" ] || fail "$src has no ACL file for add-in $id"
+	version=$(core_version)
+	built=$(cat "$1/version" 2>/dev/null) || fail "$src has no version file for add-in $id"
+	# Copied anyway, so a core update to the same version later makes it load; the web interface reports the mismatch.
+	[ "$built" = "$version" ] ||
+		printf 'warning: add-in %s is built for OpenWrt UI %s, the installed version is %s; it is not loaded until both match\n' "$id" "$built" "$version" >&2
+	printf 'Copying add-in %s %s to /www/ui/addins/%s\n' "$id" "$built" "$id"
+	rm -rf "/www/ui/addins/$id"
+	tar -C "$src" -cf - www usr | tar -xf - -C /
+	# Archives unpacked on Windows lose their modes; uhttpd and rpcd only need to read the files.
+	chmod -R u=rwX,go=rX "/www/ui/addins/$id" "/usr/share/rpcd/acl.d/openwrt-ui-addin-$id.json"
+	reload_rpcd
+	printf 'Add-in %s installed; log in to OpenWrt UI again to use it\n' "$id"
+}
+
+# Downloads the add-in of the release matching the installed core, via api.github.com like online-install.sh.
+install_release() {
+	id=$1
+	tag=v$(core_version)
+	asset=openwrt-ui-addin-$id.tar.gz
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+	printf 'Looking up %s in release %s\n' "$asset" "$tag"
+	# GitHub's API rejects requests without a User-Agent.
+	wget -U openwrt-ui-installer -O "$tmp/release.json" "https://api.github.com/repos/$repo/releases/tags/$tag" 2>"$tmp/wget.log" ||
+		fail "could not read release $tag from api.github.com: $(tail -n 1 "$tmp/wget.log")"
+	# The API asset URL redirects straight to release-assets.githubusercontent.com; github.com is unreachable from some networks.
+	url=$(jsonfilter -i "$tmp/release.json" -e "@.assets[@.name=\"$asset\"].url") ||
+		fail "release $tag has no $asset"
+	printf 'Downloading %s\n' "$asset"
+	wget -U openwrt-ui-installer --header 'Accept: application/octet-stream' -O "$tmp/$asset" "$url" 2>"$tmp/wget.log" ||
+		fail "download of $url failed: $(tail -n 1 "$tmp/wget.log")"
+	tar -xzf "$tmp/$asset" -C "$tmp" || fail "could not unpack $asset"
+	[ -d "$tmp/openwrt-ui-addin-$id/www/ui/addins/$id" ] || fail "$asset does not contain add-in $id"
+	install_dir "$tmp/openwrt-ui-addin-$id"
+}
+
+remove() {
+	id=$1
+	[ -d "/www/ui/addins/$id" ] || fail "add-in $id is not installed"
+	rm -rf "/www/ui/addins/$id"
+	rm -f "/usr/share/rpcd/acl.d/openwrt-ui-addin-$id.json"
+	reload_rpcd
+	printf 'Add-in %s removed\n' "$id"
+}
+
+[ $# -eq 2 ] || fail 'usage: addin install <id> | remove <id> | install-dir <directory>'
+case "$1" in
+install)
+	check_id "$2"
+	install_release "$2"
+	;;
+remove)
+	check_id "$2"
+	remove "$2"
+	;;
+install-dir)
+	[ -d "$2" ] || fail "$2 is not a directory"
+	install_dir "$2"
+	;;
+*) fail "unknown action \"$1\"; use install, remove or install-dir" ;;
+esac

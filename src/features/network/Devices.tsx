@@ -1,137 +1,142 @@
 import { useState } from 'preact/hooks';
-import * as dev from '../../lib/device';
-import { useDraft } from '../../lib/draft';
+import { useFeatures } from '../../lib/features';
 import { bytes } from '../../lib/format';
 import { useConfigs, useData } from '../../lib/hooks';
-import { isMac } from '../../lib/net';
+import { call, readFile } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
-import { list, opt, options, type Section } from '../../lib/uci';
-import {
-  AsyncButton,
-  Badge,
-  Button,
-  Card,
-  Check,
-  ErrorBox,
-  Loading,
-  Modal,
-  Page,
-  SaveFooter,
-  Select,
-  Table,
-  Text,
-} from '../../ui/kit';
+import { list, opt, type Section } from '../../lib/uci';
+import { AsyncButton, Badge, Button, Card, ErrorBox, Loading, Page, Table } from '../../ui/kit';
 import { attempt } from '../../ui/toast';
-import { bridgePortCandidates, readVlans, type Vlan, vlanPorts } from './model';
+import { DeviceEditor, type EditorTarget } from './DeviceEditor';
+import { asDevType, availableTypes, type DevDetail, formatSpeed, isWifi, TYPE_LABELS } from './deviceModel';
+import { parseRtTables } from './iproute';
 
 interface Row {
   name: string;
   cfg?: Section;
-  st?: dev.DevStatus;
+  st?: DevDetail;
 }
 
-const isWifi = (n: string) => /^(phy\d|wlan)/.test(n);
+function typeLabel(r: Row) {
+  if (r.cfg) {
+    const t = asDevType(opt(r.cfg, 'type'));
+    return t === '8021q' || t === '8021ad' ? `${TYPE_LABELS[t]} ${opt(r.cfg, 'vid') ?? ''}` : TYPE_LABELS[t];
+  }
+  if (r.st?.type === 'bridge') return TYPE_LABELS.bridge;
+  if (r.st?.type === 'VLAN') return TYPE_LABELS['8021q'];
+  return isWifi(r.name) ? 'Wireless' : TYPE_LABELS[''];
+}
+
+function Speed(props: { st?: DevDetail }) {
+  const st = props.st;
+  if (!st) return <Badge>not present</Badge>;
+  if (!st.carrier) return <Badge tone="bad">no link</Badge>;
+  const m = /^(\d+)([FH])$/.exec(st.speed ?? '');
+  const supported = [...new Set((st['link-supported'] ?? []).map((s) => Number(/^(\d+)base/.exec(s)?.[1])))]
+    .filter((n) => n > 0)
+    .sort((a, b) => a - b);
+  return (
+    <Badge tone="ok" title={supported.length ? `Supported: ${supported.map(formatSpeed).join(', ')}` : undefined}>
+      {m?.[1] ? `${formatSpeed(Number(m[1]))} ${m[2] === 'F' ? 'full' : 'half'}` : 'up'}
+    </Badge>
+  );
+}
 
 export function Devices() {
   const cfg = useConfigs('network');
-  const live = useData(dev.devices, [], 5000);
-  const [editing, setEditing] = useState<{ row?: Row; type?: string }>();
+  const live = useData(() => call<Record<string, DevDetail>>('network.device', 'status', {}), [], 5000);
+  const features = useFeatures();
+  const tables = useData(async () => parseRtTables(await readFile('/etc/iproute2/rt_tables')));
+  const [editing, setEditing] = useState<EditorTarget>();
   const net = cfg.data?.network ?? [];
   const status = live.data ?? {};
   const cfgDevs = net.filter((s) => s['.type'] === 'device');
-  const names = [...new Set([...Object.keys(status), ...cfgDevs.map((s) => opt(s, 'name') ?? '')])]
-    .filter((n) => n && n !== 'lo')
-    .sort();
-  const rows: Row[] = names.map((name) => ({
-    name,
-    cfg: cfgDevs.find((s) => opt(s, 'name') === name),
-    st: status[name],
-  }));
-  const ports = names.filter(
-    (n) =>
-      !isWifi(n) &&
-      status[n]?.type !== 'bridge' &&
-      opt(
-        cfgDevs.find((s) => opt(s, 'name') === n),
-        'type',
-      ) !== 'bridge',
-  );
+  const configuredNames = new Set(cfgDevs.map((s) => opt(s, 'name') ?? ''));
+  const rows: Row[] = [
+    ...cfgDevs
+      .map((s) => ({ name: opt(s, 'name') ?? '?', cfg: s, st: status[opt(s, 'name') ?? ''] }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })),
+    ...Object.entries(status)
+      .filter(([n, s]) => n !== 'lo' && !configuredNames.has(n) && (!isWifi(n) || s.up))
+      .map(([name, st]) => ({ name, st }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })),
+  ];
   const usedBy = (n: string) =>
-    net.filter((s) => s['.type'] === 'interface' && opt(s, 'device') === n).map((s) => s['.name']);
+    net
+      .filter((s) => s['.type'] === 'interface' && (opt(s, 'device') === n || opt(s, 'device') === `@${n}`))
+      .map((s) => s['.name']);
 
-  const remove = (r: Row) => {
-    const cfgSec = r.cfg;
-    if (!cfgSec || !confirm(`Remove the configuration of ${r.name}?`)) return Promise.resolve();
+  const unconfigure = (r: Row) => {
+    const sec = r.cfg;
+    if (!sec || !confirm(`Remove the configuration of ${r.name}?`)) return Promise.resolve();
     return attempt(async () => {
-      for (const v of net.filter((s) => s['.type'] === 'bridge-vlan' && opt(s, 'device') === r.name))
-        await uci.remove('network', v['.name']);
-      await uci.remove('network', cfgSec['.name']);
-    }, 'Device removed (staged)');
+      if (opt(sec, 'type') === 'bridge')
+        for (const v of net.filter((s) => s['.type'] === 'bridge-vlan' && opt(s, 'device') === r.name))
+          await uci.remove('network', v['.name']);
+      await uci.remove('network', sec['.name']);
+    }, 'Device configuration removed (staged)');
   };
 
   return (
     <Page
       title="Devices & VLANs"
       actions={
-        <>
-          <Button onClick={() => setEditing({ type: '8021q' })}>Add VLAN device</Button>
-          <Button kind="primary" onClick={() => setEditing({ type: 'bridge' })}>
-            Add bridge
-          </Button>
-        </>
+        <Button kind="primary" onClick={() => setEditing({})}>
+          Add device configuration
+        </Button>
       }
     >
-      <ErrorBox error={cfg.error ?? live.error} />
+      <ErrorBox error={cfg.error ?? live.error ?? features.error} />
       <Card>
         {cfg.status === 'loading' ? (
           <Loading lines={8} />
         ) : (
           <Table
             rows={rows}
-            rowKey={(r) => r.name}
+            rowKey={(r) => r.cfg?.['.name'] ?? `dev:${r.name}`}
             columns={[
-              { key: 'name', label: 'Device', render: (r) => <b>{r.name}</b>, sort: (r) => r.name },
+              {
+                key: 'name',
+                label: 'Device',
+                render: (r) => (r.cfg ? <b>{r.name}</b> : <span class="muted">{r.name}</span>),
+                sort: (r) => r.name,
+              },
               {
                 key: 'type',
                 label: 'Type',
-                render: (r) => {
-                  const t = opt(r.cfg, 'type') ?? r.st?.type;
-                  return t === 'bridge' ? (
-                    <Badge tone="info">bridge</Badge>
-                  ) : t === '8021q' ? (
-                    <Badge tone="info">VLAN {opt(r.cfg, 'vid')}</Badge>
-                  ) : isWifi(r.name) ? (
-                    <Badge>wireless</Badge>
-                  ) : (
-                    <Badge>ethernet</Badge>
-                  );
-                },
+                render: (r) => <Badge tone={r.cfg ? 'info' : 'muted'}>{typeLabel(r)}</Badge>,
               },
+              { key: 'link', label: 'Link speed', render: (r) => <Speed st={r.st} /> },
               {
-                key: 'link',
-                label: 'Link',
+                key: 'mac',
+                label: 'MAC',
                 render: (r) =>
-                  !r.st ? (
-                    <Badge>not present</Badge>
-                  ) : r.st.carrier ? (
-                    <Badge tone="ok">
-                      {r.st.speed && !r.st.speed.startsWith('-') ? r.st.speed.replace('F', ' Mbit/s') : 'up'}
-                    </Badge>
+                  opt(r.cfg, 'macaddr') ? (
+                    <code title="Set by configuration">
+                      <b>{opt(r.cfg, 'macaddr')}</b>
+                    </code>
                   ) : (
-                    <Badge tone="bad">no link</Badge>
+                    <code>{r.st?.macaddr ?? '—'}</code>
                   ),
               },
-              { key: 'mac', label: 'MAC', render: (r) => <code>{opt(r.cfg, 'macaddr') ?? r.st?.macaddr ?? ''}</code> },
-              { key: 'mtu', label: 'MTU', render: (r) => opt(r.cfg, 'mtu') ?? r.st?.mtu ?? '' },
+              {
+                key: 'mtu',
+                label: 'MTU',
+                render: (r) =>
+                  opt(r.cfg, 'mtu') ? <b title="Set by configuration">{opt(r.cfg, 'mtu')}</b> : (r.st?.mtu ?? '—'),
+              },
               {
                 key: 'members',
-                label: 'Ports / used by',
+                label: 'Description / ports',
                 render: (r) => (
                   <span class="small">
                     {[
+                      opt(r.cfg, 'description'),
                       ...(list(r.cfg, 'ports').length ? list(r.cfg, 'ports') : (r.st?.['bridge-members'] ?? [])),
                       ...usedBy(r.name).map((i) => `→ ${i}`),
-                    ].join(', ')}
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
                   </span>
                 ),
               },
@@ -148,12 +153,17 @@ export function Devices() {
                 class: 'actions',
                 render: (r) => (
                   <>
-                    <Button small onClick={() => setEditing({ row: r })}>
-                      {r.cfg ? 'Edit' : 'Configure'}
+                    <Button small onClick={() => setEditing(r.cfg ? { section: r.cfg } : { device: r.name })}>
+                      Configure
                     </Button>{' '}
                     {r.cfg && (
-                      <AsyncButton small kind="danger" onClick={() => remove(r)}>
-                        Remove
+                      <AsyncButton
+                        small
+                        kind="danger"
+                        title="Remove the device settings from the configuration"
+                        onClick={() => unconfigure(r)}
+                      >
+                        Unconfigure
                       </AsyncButton>
                     )}
                   </>
@@ -165,270 +175,14 @@ export function Devices() {
       </Card>
       {editing && (
         <DeviceEditor
-          row={editing.row}
-          type={editing.type}
+          target={editing}
           network={net}
-          ports={ports}
+          status={status}
+          types={availableTypes({ bonding: features.data?.bonding ?? false, vrf: features.data?.vrf ?? false })}
+          tables={(tables.data ?? []).map((t): [string, string] => [t.name, `${t.name} (${t.id})`])}
           onClose={() => setEditing(undefined)}
         />
       )}
     </Page>
-  );
-}
-
-const MEMBERSHIP = { '': 'not a member', u: 'untagged', t: 'tagged' } as const;
-const NEXT_MEMBERSHIP = { '': 'u', u: 't', t: '' } as const;
-
-function VlanCell(props: { port: string; vlan: string; flag: string; onChange: (flag: string) => void }) {
-  const mem = props.flag.startsWith('t') ? 't' : props.flag.startsWith('u') ? 'u' : '';
-  const pvid = props.flag.endsWith('*');
-  return (
-    <div class="vcell">
-      <button
-        type="button"
-        class="mem"
-        data-v={mem}
-        title={MEMBERSHIP[mem]}
-        aria-label={`${props.port}, VLAN ${props.vlan}: ${MEMBERSHIP[mem]}`}
-        onClick={() => {
-          const next = NEXT_MEMBERSHIP[mem];
-          props.onChange(next && pvid ? `${next}*` : next);
-        }}
-      >
-        {mem ? mem.toUpperCase() : '–'}
-      </button>
-      <button
-        type="button"
-        class="pvid"
-        aria-pressed={pvid}
-        disabled={!mem}
-        title="PVID"
-        aria-label={`PVID for ${props.port}: VLAN ${props.vlan}`}
-        onClick={() => props.onChange(pvid ? mem : `${mem}*`)}
-      >
-        P
-      </button>
-    </div>
-  );
-}
-
-function DeviceEditor(props: { row?: Row; type?: string; network: Section[]; ports: string[]; onClose: () => void }) {
-  const cfgSec = props.row?.cfg;
-  const d = useDraft(
-    cfgSec
-      ? options(cfgSec)
-      : props.row
-        ? { name: props.row.name }
-        : { type: props.type ?? 'bridge', name: props.type === 'bridge' ? 'br-new' : '' },
-  );
-  const type = d.str('type');
-  const name = type === '8021q' ? `${d.str('ifname')}.${d.str('vid')}` : d.str('name');
-  const originalVlans = readVlans(props.network, d.str('name'));
-  const [vlans, setVlans] = useState(originalVlans);
-  const isNew = !props.row;
-  const candidatePorts = bridgePortCandidates(props.network, props.ports, name, d.arr('ports'));
-
-  const vidInvalid = (v: Vlan) =>
-    !(Number(v.vlan) >= 1 && Number(v.vlan) <= 4094) || vlans.filter((x) => x.vlan === v.vlan).length > 1;
-
-  const errors = {
-    name:
-      isNew &&
-      type === 'bridge' &&
-      (!/^[\w.-]{1,15}$/.test(name)
-        ? 'Invalid device name'
-        : props.network.some((s) => s['.type'] === 'device' && opt(s, 'name') === name) && 'Name already in use'),
-    vid: type === '8021q' && !(Number(d.str('vid')) >= 1 && Number(d.str('vid')) <= 4094) && 'VLAN ID must be 1–4094',
-    ifname: type === '8021q' && !d.str('ifname') && 'Select a base device',
-    mac: d.str('macaddr') !== '' && !isMac(d.str('macaddr')) && 'Invalid MAC address',
-    vlans: vlans.some((v) => !(Number(v.vlan) >= 1 && Number(v.vlan) <= 4094))
-      ? 'Each VLAN needs an ID 1–4094'
-      : new Set(vlans.map((v) => v.vlan)).size !== vlans.length && 'VLAN IDs must be unique',
-  };
-  const invalid = Object.values(errors).some(Boolean);
-
-  const save = async () => {
-    const after = { ...d.draft, name };
-    const sec = cfgSec?.['.name'] ?? (await uci.add('network', 'device', {}));
-    await uci.saveDiff('network', sec, cfgSec ? options(cfgSec) : {}, after);
-    if (type !== 'bridge') return;
-    for (const o of originalVlans)
-      if (!vlans.some((v) => v.section === o.section) && o.section) await uci.remove('network', o.section);
-    for (const v of vlans) {
-      const values = { device: name, vlan: v.vlan, ports: vlanPorts(v) };
-      if (v.section) {
-        const before = props.network.find((s) => s['.name'] === v.section);
-        await uci.saveDiff('network', v.section, before ? options(before) : {}, values);
-      } else await uci.add('network', 'bridge-vlan', values);
-    }
-  };
-
-  const setFlag = (i: number, port: string, flag: string) =>
-    setVlans((vs) =>
-      vs.map((v, j) => {
-        if (j === i) return { ...v, ports: { ...v.ports, [port]: flag } };
-        // A port has a single PVID, so marking one VLAN primary clears the mark elsewhere.
-        if (flag.endsWith('*') && v.ports[port]?.endsWith('*'))
-          return { ...v, ports: { ...v.ports, [port]: v.ports[port]?.replace('*', '') ?? '' } };
-        return v;
-      }),
-    );
-
-  return (
-    <Modal
-      title={isNew ? `Add ${type === 'bridge' ? 'bridge' : 'VLAN device'}` : `Device ${props.row?.name ?? ''}`}
-      wide
-      onClose={props.onClose}
-      footer={<SaveFooter onClose={props.onClose} invalid={invalid} save={save} />}
-    >
-      {isNew && type === 'bridge' && (
-        <Text label="Name" value={d.str('name')} onInput={(v) => d.set('name', v)} error={errors.name} />
-      )}
-      {type === '8021q' && (
-        <>
-          <Select
-            label="Base device"
-            value={d.str('ifname')}
-            onChange={(v) => d.set('ifname', v)}
-            options={[['', '— select —'], ...props.ports.map((p): [string, string] => [p, p])]}
-            error={errors.ifname}
-          />
-          <Text
-            label="VLAN ID"
-            value={d.str('vid')}
-            onInput={(v) => d.set('vid', v)}
-            error={errors.vid}
-            hint={d.str('ifname') && d.str('vid') ? `Creates device ${name}` : undefined}
-          />
-        </>
-      )}
-      {type === 'bridge' && (
-        <div class="field">
-          <label>Bridge ports</label>
-          <div class="row">
-            {candidatePorts.length === 0 && (
-              <span class="muted small">No free ports: each one is in another bridge or used by an interface.</span>
-            )}
-            {candidatePorts.map((p) => (
-              <label class="check" key={p}>
-                <input
-                  type="checkbox"
-                  checked={d.arr('ports').includes(p)}
-                  onChange={(e) =>
-                    d.set(
-                      'ports',
-                      e.currentTarget.checked ? [...d.arr('ports'), p] : d.arr('ports').filter((x) => x !== p),
-                    )
-                  }
-                />
-                {p}
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
-      <Text label="MTU" value={d.str('mtu')} onInput={(v) => d.set('mtu', v)} placeholder="1500" />
-      <Text
-        label="MAC address"
-        value={d.str('macaddr')}
-        onInput={(v) => d.set('macaddr', v)}
-        placeholder="hardware default"
-        error={errors.mac}
-        mono
-      />
-      <Check label="Enable IPv6" checked={d.flag('ipv6', true)} onChange={(v) => d.setFlag('ipv6', v, true)} />
-      {type === 'bridge' && (
-        <>
-          <Check label="Spanning tree (STP)" checked={d.flag('stp')} onChange={(v) => d.setFlag('stp', v)} />
-          <Check
-            label="IGMP snooping"
-            checked={d.flag('igmp_snooping')}
-            onChange={(v) => d.setFlag('igmp_snooping', v)}
-          />
-          <h2 style={{ margin: '18px 0 8px' }}>VLAN filtering</h2>
-          {vlans.length > 0 ? (
-            <>
-              <p class="muted small">
-                <span class="vlan-chip u">U</span> untagged · <span class="vlan-chip t">T</span> tagged ·{' '}
-                <span class="vlan-chip p">P</span> PVID: the VLAN for untagged incoming traffic, one per port. Click a
-                cell to cycle. Interfaces use devices like <code>{name}.10</code>.
-              </p>
-              <div class="table-wrap">
-                <table class="vlan">
-                  <thead>
-                    <tr>
-                      <th scope="col">VLAN ID</th>
-                      {d.arr('ports').map((p) => (
-                        <th scope="col" key={p} title={p}>
-                          {p}
-                        </th>
-                      ))}
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {vlans.map((v, i) => (
-                      <tr key={v.section ?? `new-${i}`}>
-                        <td>
-                          <input
-                            class="vid"
-                            inputMode="numeric"
-                            aria-label="VLAN ID"
-                            aria-invalid={vidInvalid(v)}
-                            value={v.vlan}
-                            onInput={(e) => {
-                              const val = e.currentTarget.value;
-                              setVlans((vs) => vs.map((x, j) => (j === i ? { ...x, vlan: val } : x)));
-                            }}
-                          />
-                        </td>
-                        {d.arr('ports').map((p) => (
-                          <td key={p}>
-                            <VlanCell
-                              port={p}
-                              vlan={v.vlan}
-                              flag={v.ports[p] ?? ''}
-                              onChange={(f) => setFlag(i, p, f)}
-                            />
-                          </td>
-                        ))}
-                        <td>
-                          <Button
-                            small
-                            kind="ghost"
-                            aria-label={`Remove VLAN ${v.vlan}`}
-                            title="Remove VLAN"
-                            onClick={() => setVlans((vs) => vs.filter((_, j) => j !== i))}
-                          >
-                            ✕
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <ErrorBox error={errors.vlans || undefined} />
-            </>
-          ) : (
-            <p class="muted small">
-              No VLANs: filtering is off and all ports share one untagged network. Adding a VLAN enables filtering.
-            </p>
-          )}
-          <Button
-            small
-            class="vlan-add"
-            onClick={() =>
-              setVlans((vs) => [
-                ...vs,
-                { vlan: String(Math.max(0, ...vs.map((v) => Number(v.vlan) || 0)) + 1), ports: {}, original: {} },
-              ])
-            }
-          >
-            Add VLAN
-          </Button>
-        </>
-      )}
-    </Modal>
   );
 }

@@ -4,7 +4,7 @@
 
 case "$1" in
 	list)
-		echo '{ "setPassword": { "username": "root", "password": "secret" }, "hashPassword": { "password": "secret" }, "wirelessStatus": {} }'
+		echo '{ "setPassword": { "username": "root", "password": "secret" }, "hashPassword": { "password": "secret" }, "wirelessStatus": {}, "features": {}, "leds": {} }'
 		;;
 	call)
 		case "$2" in
@@ -36,6 +36,56 @@ case "$1" in
 				else
 					json_add_int code 1
 				fi
+				json_dump
+				;;
+			features)
+				# Same probes as LuCI's luci.getFeatures, which openwrt-ui cannot rely on (rpcd-mod-luci may be absent).
+				json_init
+				for pair in firewall:/sbin/fw3 firewall4:/sbin/fw4 opkg:/bin/opkg apk:/usr/bin/apk \
+					bonding:/sys/module/bonding swconfig:/sbin/swconfig zram:/sys/class/zram-control \
+					ipv6:/proc/net/ipv6_route dropbear:/usr/sbin/dropbear cabundle:/etc/ssl/certs/ca-certificates.crt \
+					relayd:/usr/sbin/relayd wifi:/sbin/wifi vrf:/sys/module/vrf/refcnt mptcp:/proc/sys/net/mptcp/enabled \
+					odhcpd_bin:/usr/sbin/odhcpd block:/sbin/block leds:/sys/class/leds sysupgrade:/lib/upgrade/platform.sh \
+					arpscan:/usr/bin/arp-scan br2684ctl:/usr/sbin/br2684ctl ufpd:/usr/sbin/ufpd \
+					nft:/usr/sbin/nft iptables:/usr/sbin/iptables ping6:/bin/ping6 traceroute6:/usr/bin/traceroute6 \
+					rrdns:/usr/lib/rpcd/rrdns.so; do
+					if [ -e "${pair#*:}" ]; then json_add_boolean "${pair%%:*}" 1; else json_add_boolean "${pair%%:*}" 0; fi
+				done
+				if [ -e /sys/module/nft_flow_offload/refcnt ] || [ -e /sys/module/xt_FLOWOFFLOAD/refcnt ]; then
+					json_add_boolean offloading 1
+				else
+					json_add_boolean offloading 0
+				fi
+				for daemon in hostapd:/usr/sbin/hostapd wpasupplicant:/usr/sbin/wpa_supplicant; do
+					bin="${daemon#*:}"
+					[ -x "$bin" ] || continue
+					json_add_array "${daemon%%:*}"
+					for f in 11ac 11ax 11be 11r acs eap mesh ocv owe sae suiteb192 wep wps; do
+						"$bin" -v"$f" >/dev/null 2>&1 && json_add_string "" "$f"
+					done
+					json_close_array
+				done
+				# Feature words are returned verbatim (e.g. "no-DNSSEC"); jshn object keys cannot hold such names.
+				opts=$(dnsmasq --version 2>/dev/null | sed -n 's/^Compile time options: //p')
+				[ -n "$opts" ] && json_add_string dnsmasq "$opts"
+				opts=$(odhcpd -h 2>/dev/null | sed -n 's/^Features: //p')
+				[ -n "$opts" ] && json_add_string odhcpd "$opts"
+				json_dump
+				;;
+			leds)
+				json_init
+				json_add_array leds
+				for d in /sys/class/leds/*; do
+					[ -e "$d/trigger" ] || continue
+					json_add_object ""
+					json_add_string name "${d##*/}"
+					json_add_string trigger "$(cat "$d/trigger")"
+					json_add_int brightness "$(cat "$d/brightness" 2>/dev/null || echo 0)"
+					json_add_int max_brightness "$(cat "$d/max_brightness" 2>/dev/null || echo 0)"
+					[ -e "$d/multi_index" ] && json_add_string multi_index "$(cat "$d/multi_index")"
+					json_close_object
+				done
+				json_close_array
 				json_dump
 				;;
 			wirelessStatus)

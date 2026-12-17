@@ -1,12 +1,15 @@
 import { useState } from 'preact/hooks';
 import { duration, plural } from '../../lib/format';
 import { inSubnet, intToIp4, ip4ToInt } from '../../lib/net';
+import type { Lease6 } from '../../lib/device';
+import { call } from '../../lib/rpc';
 import * as uci from '../../lib/uci';
+import type { Options, Section } from '../../lib/uci';
 import { AsyncButton, Badge, Button, Card, Dot, ErrorBox, Loading, Page, Search, Table } from '../../ui/kit';
 import { SignalBars } from '../../ui/SignalBars';
 import { attempt } from '../../ui/toast';
 import { useDhcp } from './data';
-import { type Client, type ClientKind, groupByPool, type Pool } from './model';
+import { type Client, type ClientKind, groupByPool, hostForDuid, type Pool, staticLease4, staticLease6 } from './model';
 import { StaticLeaseEditor } from './StaticLeaseEditor';
 
 const KIND: Record<ClientKind, [string, 'ok' | 'info' | 'muted']> = {
@@ -23,7 +26,7 @@ export function Leases() {
   const [kind, setKind] = useState<ClientKind | ''>('');
   const [onlineOnly, setOnlineOnly] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [editor, setEditor] = useState<{ client: Client }>();
+  const [editor, setEditor] = useState<{ host?: Section; prefill: Options }>();
   const now = Date.now() / 1000;
 
   const rows = x.clients.filter(
@@ -33,6 +36,9 @@ export function Leases() {
       (!q || `${c.hostname} ${c.ip} ${c.mac}`.toLowerCase().includes(q.toLowerCase())),
   );
   const groups = groupByPool(rows, x.pools, (c) => c.ip);
+  const odhcpd4 = x.roles?.v4 === 'odhcpd';
+  const withDuid = x.clients.some((c) => c.lease?.duid);
+  const editClient = (c: Client) => setEditor({ host: c.host, prefill: staticLease4(c) });
   const toggle = (macs: string[], on: boolean) =>
     setSelected((s) => {
       const n = new Set(s);
@@ -47,7 +53,7 @@ export function Leases() {
     attempt(
       async () => {
         for (const c of x.clients.filter((c) => selected.has(c.mac) && c.kind === 'dynamic')) {
-          await uci.add('dhcp', 'host', { mac: [c.mac], ip: c.ip, ...(c.hostname ? { name: c.hostname } : {}) });
+          await uci.add('dhcp', 'host', staticLease4(c));
         }
         setSelected(new Set());
       },
@@ -148,6 +154,32 @@ export function Leases() {
                     },
                     { key: 'ip', label: 'IPv4', render: (c) => <code>{c.ip}</code>, sort: (c) => ip4ToInt(c.ip) ?? 0 },
                     { key: 'mac', label: 'MAC', render: (c) => <code>{c.mac}</code>, sort: (c) => c.mac },
+                    ...(odhcpd4
+                      ? [
+                          {
+                            key: 'iface',
+                            label: 'Interface',
+                            render: (c: Client) => c.lease?.device ?? '',
+                            sort: (c: Client) => c.lease?.device ?? '~',
+                          },
+                        ]
+                      : []),
+                    ...(withDuid
+                      ? [
+                          {
+                            key: 'duid',
+                            label: 'DUID / IAID',
+                            class: 'wrap-anywhere',
+                            render: (c: Client) =>
+                              c.lease?.duid && (
+                                <code class="small">
+                                  {c.lease.duid}
+                                  {c.lease.iaid && ` / ${c.lease.iaid}`}
+                                </code>
+                              ),
+                          },
+                        ]
+                      : []),
                     {
                       key: 'kind',
                       label: 'Type',
@@ -183,9 +215,25 @@ export function Leases() {
                           <a class="btn sm" href={`#/setup/expose?mac=${encodeURIComponent(c.mac)}`}>
                             Open port
                           </a>{' '}
-                          <Button small onClick={() => setEditor({ client: c })}>
+                          <Button small onClick={() => editClient(c)}>
                             {c.host ? 'Edit reservation' : 'Reserve IP'}
                           </Button>
+                          {c.lease?.device && x.canRemoveLease4 && (
+                            <>
+                              {' '}
+                              <RemoveLease
+                                lease={c.lease}
+                                remove={(reconf) =>
+                                  call('dhcp', 'remove_active_lease4', {
+                                    interface: c.lease?.device,
+                                    address: c.ip,
+                                    mac: c.mac,
+                                    reconf,
+                                  })
+                                }
+                              />
+                            </>
+                          )}
                         </>
                       ),
                     },
@@ -197,25 +245,106 @@ export function Leases() {
           {groups.length === 0 && <p class="muted">No devices match the filters.</p>}
         </div>
       )}
-      {x.leases6.length > 0 && (
+      {x.ready && x.roles?.v6 && (
         <Card title="DHCPv6 leases">
           <Table
             rows={x.leases6}
-            rowKey={(l) => l.duid + l.device}
+            rowKey={(l) => `${l.device}-${l.duid}-${l.iaid ?? ''}-${l.addresses.join()}`}
+            empty="There are no active DHCPv6 leases."
             columns={[
-              { key: 'host', label: 'Hostname', render: (l) => l.hostname || <span class="muted">unknown</span> },
-              { key: 'addr', label: 'IPv6 addresses', render: (l) => <code>{l.addresses.join(', ')}</code> },
-              { key: 'duid', label: 'DUID', render: (l) => <code class="small">{l.duid}</code> },
-              { key: 'dev', label: 'Device', render: (l) => l.device },
-              { key: 'exp', label: 'Expires', render: (l) => duration(l.valid) },
+              ...(x.roles.v6 === 'odhcpd'
+                ? [{ key: 'dev', label: 'Interface', render: (l: Lease6) => l.device, sort: (l: Lease6) => l.device }]
+                : []),
+              {
+                key: 'host',
+                label: 'Hostname',
+                render: (l) => l.hostname || <span class="muted">unknown</span>,
+                sort: (l) => l.hostname || '~',
+              },
+              {
+                key: 'addr',
+                label: 'IPv6 addresses',
+                class: 'wrap-anywhere',
+                render: (l) => (
+                  <code>
+                    {[...l.addresses, ...l.prefixes].map((a) => (
+                      <div key={a}>{a}</div>
+                    ))}
+                  </code>
+                ),
+              },
+              {
+                key: 'duid',
+                label: 'DUID',
+                class: 'wrap-anywhere',
+                render: (l) => <code class="small">{l.duid}</code>,
+              },
+              { key: 'iaid', label: 'IAID', render: (l) => <code class="small">{l.iaid ?? '—'}</code> },
+              {
+                key: 'exp',
+                label: 'Expires',
+                class: 'nowrap',
+                render: (l) => (l.valid === 0 ? 'never' : duration(l.valid)),
+                sort: (l) => (l.valid === 0 ? Infinity : l.valid),
+              },
+              {
+                key: 'act',
+                label: '',
+                class: 'actions',
+                render: (l) => {
+                  const host = hostForDuid(x.hosts, l.duid, l.iaid);
+                  return (
+                    <>
+                      <Button
+                        small
+                        disabled={!l.duid}
+                        onClick={() =>
+                          setEditor({
+                            host,
+                            prefill: staticLease6(l),
+                          })
+                        }
+                      >
+                        {host ? 'Edit reservation' : 'Reserve'}
+                      </Button>
+                      {/* LuCI offers no removal for addresses odhcpd reports without a lease type. */}
+                      {l.odhcpd && x.canRemoveLease6 && (l.type || !l.addresses.length) && (
+                        <>
+                          {' '}
+                          <RemoveLease
+                            lease={l}
+                            remove={(reconf) =>
+                              call('dhcp', 'remove_active_lease6', {
+                                interface: l.device,
+                                duid: l.duid,
+                                ...(l.type ? { type: l.type } : {}),
+                                ...(l.iaid ? { iaid: parseInt(l.iaid, 16) } : {}),
+                                reconf,
+                              })
+                            }
+                          />
+                        </>
+                      )}
+                    </>
+                  );
+                },
+              },
             ]}
           />
         </Card>
       )}
+      {x.unreadableLeaseFiles.length > 0 && (
+        <p class="muted small">
+          Leases in {x.unreadableLeaseFiles.join(', ')} are not shown: the router denied reading{' '}
+          {x.unreadableLeaseFiles.length > 1 ? 'these files' : 'this file'} (permission denied). The ACL lets read-only
+          logins read only /tmp/dhcp.leases and administrators /tmp/dhcp.leases*.
+        </p>
+      )}
       {editor && (
         <StaticLeaseEditor
-          host={editor.client.host}
-          prefill={{ mac: editor.client.mac, ip: editor.client.ip, hostname: editor.client.hostname }}
+          host={editor.host}
+          prefill={editor.prefill}
+          ctx={{ dhcp: x.dhcp, roles: x.roles, leases6: x.leases6 }}
           hosts={x.hosts}
           pools={x.pools}
           clients={x.clients}
@@ -250,5 +379,42 @@ function PoolUsage(props: { pool: Pool; clients: Client[] }) {
       </span>
       {dynamic} dynamic · {reserved} reserved · {free} of {size} free
     </span>
+  );
+}
+
+// As LuCI: only clients that accept reconfigure messages and are not already renewing can be asked to renew.
+function RemoveLease(props: {
+  lease: { acceptReconf?: boolean; reconfiguring?: boolean; type?: string };
+  remove: (reconf: boolean) => Promise<unknown>;
+}) {
+  const l = props.lease;
+  const selfGenerated = l.type === 'self-generated';
+  const forget = selfGenerated || l.reconfiguring === true || l.acceptReconf !== true;
+  const title = selfGenerated
+    ? 'Forget the addresses the device has registered; it registers them again if it still uses them'
+    : l.reconfiguring
+      ? 'The device has been asked to renew its lease; forget the lease without waiting for it'
+      : forget
+        ? 'The device does not support being asked to renew; forget the lease'
+        : 'Ask the device to renew its lease now; the lease is forgotten if it does not respond';
+  return (
+    <AsyncButton
+      small
+      kind="danger"
+      title={title}
+      onClick={() => {
+        if (
+          forget &&
+          !selfGenerated &&
+          !confirm(
+            'Forget this lease? Its address may go to another device at once, while this device keeps using it until it renews, which can cause address conflicts. Only forget leases of devices that are gone.',
+          )
+        )
+          return Promise.resolve();
+        return attempt(() => props.remove(!forget), forget ? 'Lease forgotten' : 'Renewal requested');
+      }}
+    >
+      {selfGenerated ? 'Forget addresses' : forget ? 'Forget lease' : 'Renew lease'}
+    </AsyncButton>
   );
 }

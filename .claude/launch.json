@@ -4,7 +4,7 @@
     {
       "name": "mock",
       "runtimeExecutable": "bun",
-      "runtimeArgs": ["run", "mock", "--", "--port", "5173", "--strictPort"],
+      "runtimeArgs": ["run", "mock", "--", "--port", "5173", "--strictPort", "--bypass-lock"],
       "port": 5173
     },
     {
@@ -12,6 +12,21 @@
       "runtimeExecutable": "bun",
       "runtimeArgs": ["run", "dev", "--", "--port", "5174", "--strictPort"],
       "port": 5174
+    },
+    {
+      "name": "mock-c7",
+      "runtimeExecutable": "bun",
+      "runtimeArgs": ["run", "mock:c7", "--", "--port", "5175", "--strictPort", "--bypass-lock"],
+      "port": 5175
+    },
+    {
+      "name": "dist",
+      "runtimeExecutable": "bunx",
+      "runtimeArgs": ["vite", "preview", "--port", "5176", "--strictPort"],
+      "env": {
+        "ROUTER": "http://localhost:5173"
+      },
+      "port": 5176
     }
   ]
 }

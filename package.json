@@ -7,8 +7,10 @@
   "scripts": {
     "dev": "vite",
     "mock": "vite --mode mock",
+    "mock:c7": "MOCK_PROFILE=archer-c7 vite --mode mock",
     "mock:reset": "bun mock/reset.ts",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && bun run build:addins",
+    "build:addins": "bun scripts/build-addins.ts",
     "deploy": "bun run build && bun scripts/deploy.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test",

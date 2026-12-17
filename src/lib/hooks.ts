@@ -55,6 +55,8 @@ export function usePendingCount() {
 }
 
 // The hash route split into path and query, e.g. #/firewall/rules?zone=lan; re-renders when either changes.
+export const routePath = (hash: string) => hash.replace(/^#/, '').split('?')[0] || '/';
+
 export function useRoute() {
   const [hash, setHash] = useState(location.hash);
   useEffect(() => {
@@ -62,8 +64,7 @@ export function useRoute() {
     addEventListener('hashchange', on);
     return () => removeEventListener('hashchange', on);
   }, []);
-  const [path = '', query = ''] = hash.replace(/^#/, '').split('?');
-  return { path: path || '/', params: new URLSearchParams(query) };
+  return { path: routePath(hash), params: new URLSearchParams(hash.split('?')[1] ?? '') };
 }
 
 export function setRouteParam(name: string, value: string) {
