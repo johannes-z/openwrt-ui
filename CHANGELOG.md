@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.0] - 2026-12-17
+
+### Features
+
+- Cover LuCI's default install and add installable add-ins
+
 ## [0.5.0] - 2026-12-16
 
 ### Features
