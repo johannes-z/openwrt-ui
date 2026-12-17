@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.0] - 2026-12-17
+
+### Features
+
+- Rework the bridge VLAN editor and regroup the menu like LuCI
+
+### Bug Fixes
+
+- _(dhcp)_ Show DHCP pages when odhcpd's ubus object is missing
+
 ## [0.6.0] - 2026-12-17
 
 ### Features
